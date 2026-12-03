@@ -1817,6 +1817,13 @@
                         </div>
                     </div>
                     <p class="text-xs text-gray-500 dark:text-gray-400 mt-2">If a reference date is set and no end date is supplied, the expiration date is used automatically as the lifetime end.</p>
+                    <label class="mt-3 inline-flex items-start gap-2 cursor-pointer text-sm font-medium text-gray-600 dark:text-gray-400 select-none">
+                        <input type="checkbox" id="itemLifetimeIgnoreEnd" onchange="updateLifetimePreview()" class="rounded border-gray-300 dark:border-gray-600 text-indigo-600 focus:ring-indigo-500 w-4 h-4 mt-0.5 flex-shrink-0">
+                        <span>
+                            <span class="block">Track from today (ignore end date)</span>
+                            <span class="block text-xs text-gray-400 dark:text-gray-500 font-normal mt-0.5">Lifetime keeps counting days from the reference date. Useful for "how long ago did I buy this".</span>
+                        </span>
+                    </label>
                 </div>
                 <!-- Time & Duration -->
                 <div id="timeSection">
@@ -3485,6 +3492,7 @@ async function callGoogleAPI(url, options = {}, retry = true) {
                 if (item.calendarId === undefined) item.calendarId = '';
                 if (item.calendarName === undefined) item.calendarName = '';
                 if (!Array.isArray(item.amounts)) item.amounts = [];
+                if (item.lifetimeIgnoreEnd === undefined) item.lifetimeIgnoreEnd = false;
                 // Ensure attachments array exists
                 if (item.attachments === undefined) item.attachments = [];
                 // Linked attachments point to an existing physical Drive file; they are not duplicates.
@@ -3669,6 +3677,7 @@ async function callGoogleAPI(url, options = {}, retry = true) {
                 pinned: !!item.pinned,
                 referenceDate: item.referenceDate || '',
                 endDate: item.endDate || '',
+                lifetimeIgnoreEnd: item.lifetimeIgnoreEnd === true,
                 renewal: item.renewal ? {
                     enabled: !!item.renewal.enabled,
                     value: Number(item.renewal.value) || 1,
@@ -3708,6 +3717,7 @@ async function callGoogleAPI(url, options = {}, retry = true) {
             add('pinned', !!b.pinned, !!a.pinned);
             add('referenceDate', b.referenceDate || '', a.referenceDate || '');
             add('endDate', b.endDate || '', a.endDate || '');
+            add('lifetimeIgnoreEnd', !!b.lifetimeIgnoreEnd, !!a.lifetimeIgnoreEnd);
             add('renewal', b.renewal || {}, a.renewal || {});
             add('skipCalendar', !!b.skipCalendar, !!a.skipCalendar);
             add('calendarId', b.calendarId || '', a.calendarId || '');
@@ -3978,6 +3988,7 @@ async function callGoogleAPI(url, options = {}, retry = true) {
                 case 'tags': return value && value.length ? value.map(t => `#${t}`).join(' ') : 'None';
                 case 'referenceDate': return value ? formatHistoryFieldValue('expiration', { date: value, noExpiration: false }) : 'None';
                 case 'endDate': return value ? formatHistoryFieldValue('expiration', { date: value, noExpiration: false }) : 'Automatic';
+                case 'lifetimeIgnoreEnd': return value ? 'Track from today' : 'Use end date';
                 case 'renewal': {
                     if (!value || !value.enabled) return 'Disabled';
                     return `Every ${formatRenewalInterval(value.value, value.unit)} · base: ${value.base === 'current' ? 'current date' : 'previous expiry'}`;
@@ -6403,7 +6414,8 @@ async function callGoogleAPI(url, options = {}, retry = true) {
                     if (!sel || !sel.value) return '';
                     return sel.options[sel.selectedIndex]?.textContent || '';
                 })(),
-                amounts: formAmounts.map(a => ({ ...a }))
+                amounts: formAmounts.map(a => ({ ...a })),
+                lifetimeIgnoreEnd: document.getElementById('itemLifetimeIgnoreEnd')?.checked === true
             };
 
             appData.items.push(newItem);
@@ -6502,6 +6514,7 @@ async function callGoogleAPI(url, options = {}, retry = true) {
                 duration: document.getElementById('itemDuration').value,
                 referenceDate: document.getElementById('itemReferenceDate').value,
                 endDate: document.getElementById('itemEndDate').value,
+                lifetimeIgnoreEnd: document.getElementById('itemLifetimeIgnoreEnd').checked,
                 showNotes: document.getElementById('itemShowNotes').checked,
                 skipCalendar: document.getElementById('itemSkipCalendar').checked,
                 calendarId: document.getElementById('itemCalendarSelect')?.value || '',
@@ -6525,6 +6538,7 @@ async function callGoogleAPI(url, options = {}, retry = true) {
                 duration: document.getElementById('itemDuration').value,
                 referenceDate: document.getElementById('itemReferenceDate').value,
                 endDate: document.getElementById('itemEndDate').value,
+                lifetimeIgnoreEnd: document.getElementById('itemLifetimeIgnoreEnd').checked,
                 showNotes: document.getElementById('itemShowNotes').checked,
                 skipCalendar: document.getElementById('itemSkipCalendar').checked,
                 calendarId: document.getElementById('itemCalendarSelect')?.value || '',
@@ -6623,6 +6637,7 @@ async function callGoogleAPI(url, options = {}, retry = true) {
             document.getElementById('itemDuration').value = 30;
             document.getElementById('itemReferenceDate').value = '';
             document.getElementById('itemEndDate').value = '';
+            document.getElementById('itemLifetimeIgnoreEnd').checked = false;
             document.getElementById('itemShowNotes').checked = true;
             document.getElementById('itemSkipCalendar').checked = false;
             document.getElementById('skipCalendarContainer').classList.remove('hidden');
@@ -6705,6 +6720,7 @@ async function callGoogleAPI(url, options = {}, retry = true) {
             document.getElementById('itemDuration').value = hasTime ? (item.durationMinutes || 30) : 30;
             document.getElementById('itemReferenceDate').value = item.referenceDate || '';
             document.getElementById('itemEndDate').value = item.endDate || '';
+            document.getElementById('itemLifetimeIgnoreEnd').checked = item.lifetimeIgnoreEnd === true;
             document.getElementById('itemShowNotes').checked = item.showNotes !== false;
             document.getElementById('itemSkipCalendar').checked = item.skipCalendar === true;
             document.getElementById('skipCalendarContainer').classList.toggle('hidden', noExpiration);
@@ -7821,6 +7837,7 @@ async function callGoogleAPI(url, options = {}, retry = true) {
                         calendarName: item.calendarName || getCachedCalendarName(item.calendarId || '') || '',
                         referenceDate,
                         endDate: '',
+                        lifetimeIgnoreEnd: item.lifetimeIgnoreEnd === true,
                         renewal: { enabled: isRenew || !!item.renewal?.enabled, value: renewalValue, unit: renewalUnit, base: renewalBase }
                     };
 
@@ -8228,6 +8245,7 @@ async function callGoogleAPI(url, options = {}, retry = true) {
             const durationMinutes = parseInt(document.getElementById('itemDuration').value) || 30;
             const referenceDate = document.getElementById('itemReferenceDate').value || '';
             const endDate = document.getElementById('itemEndDate').value || '';
+            const lifetimeIgnoreEnd = document.getElementById('itemLifetimeIgnoreEnd').checked;
             const showNotes = document.getElementById('itemShowNotes').checked;
             const skipCalendar = document.getElementById('itemSkipCalendar').checked;
 
@@ -8347,6 +8365,7 @@ async function callGoogleAPI(url, options = {}, retry = true) {
                             original_event_id: old.original_event_id || null,
                             referenceDate,
                             endDate,
+                            lifetimeIgnoreEnd,
                             renewal: old.renewal || { enabled: false, value: 1, unit: 'years', base: 'previous' }
                         };
                     } else {
@@ -8404,6 +8423,7 @@ async function callGoogleAPI(url, options = {}, retry = true) {
                             original_event_id: null,
                             referenceDate,
                             endDate,
+                            lifetimeIgnoreEnd,
                             renewal: { enabled: false, value: 1, unit: 'years', base: 'previous' }
                         });
                     }
@@ -9257,6 +9277,10 @@ async function callGoogleAPI(url, options = {}, retry = true) {
 
         function getEffectiveLifetimeEndDate(item) {
             if (!item || !item.referenceDate) return '';
+            // When "Track from today" is checked, we deliberately ignore any
+            // stored end date (and expiration). The lifetime is computed from
+            // the reference date to today, and keeps growing over time.
+            if (item.lifetimeIgnoreEnd) return '';
             if (item.endDate) return item.endDate;
             if (item.date && !item.noExpiration) return item.date;
             return '';
@@ -9268,9 +9292,13 @@ async function callGoogleAPI(url, options = {}, retry = true) {
             if (!start) return null;
             const effectiveEnd = end || getTodayDateString();
             if (getDateOnly(effectiveEnd) < getDateOnly(start)) return null;
+            const startDate = getDateOnly(start);
+            const endDate = getDateOnly(effectiveEnd);
+            const sameDay = startDate.getTime() === endDate.getTime();
             return {
-                text: formatDateDiff(getDateOnly(start), getDateOnly(effectiveEnd)),
+                text: sameDay ? '0 days' : formatDateDiff(startDate, endDate),
                 ongoing: !end,
+                ignoredEnd: item.lifetimeIgnoreEnd === true,
                 referenceDate: start,
                 endDate: end
             };
@@ -9280,19 +9308,44 @@ async function callGoogleAPI(url, options = {}, retry = true) {
             const el = document.getElementById('itemLifetimePreview');
             if (!el) return;
             const reference = document.getElementById('itemReferenceDate')?.value || '';
+            const ignoreEndCheckbox = document.getElementById('itemLifetimeIgnoreEnd');
+            const ignoreEnd = ignoreEndCheckbox?.checked === true;
             const explicitEnd = document.getElementById('itemEndDate')?.value || '';
             const noExpiration = document.getElementById('itemNoDate')?.checked;
             const expiry = document.getElementById('itemDate')?.value || '';
+
+            // The checkbox is only meaningful when a reference date is set.
+            // Disable the checkbox when there's no reference date, and
+            // auto-disable the end-date input when it's being ignored.
+            if (ignoreEndCheckbox) ignoreEndCheckbox.disabled = !reference;
+            const endInput = document.getElementById('itemEndDate');
+            if (endInput) endInput.disabled = ignoreEnd;
+
             if (!reference) {
                 el.textContent = '—';
                 return;
             }
-            const end = explicitEnd || ((!noExpiration && expiry) ? expiry : getTodayDateString());
+
+            let end;
+            let isOngoing;
+            if (ignoreEnd) {
+                end = getTodayDateString();
+                isOngoing = true;
+            } else {
+                end = explicitEnd || ((!noExpiration && expiry) ? expiry : getTodayDateString());
+                isOngoing = !explicitEnd && (noExpiration || !expiry);
+            }
+
             if (getDateOnly(end) < getDateOnly(reference)) {
                 el.textContent = 'Invalid date range';
                 return;
             }
-            el.textContent = explicitEnd || (!noExpiration && expiry) ? formatDateDiff(getDateOnly(reference), getDateOnly(end)) : `${formatDateDiff(getDateOnly(reference), getDateOnly(end))} (ongoing)`;
+
+            const startDate = getDateOnly(reference);
+            const endDate = getDateOnly(end);
+            const sameDay = startDate.getTime() === endDate.getTime();
+            const base = sameDay ? '0 days' : formatDateDiff(startDate, endDate);
+            el.textContent = isOngoing ? `${base} (ongoing)` : base;
         }
 
         function formatDoneDate(doneAt) {
