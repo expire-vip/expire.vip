@@ -172,6 +172,27 @@
         .search-clear-btn { position:absolute; right:0.65rem; top:50%; transform:translateY(-50%); width:2rem; height:2rem; border-radius:9999px; display:none; align-items:center; justify-content:center; color:#9ca3af; background:transparent; }
         .search-clear-btn:hover { background:#f3f4f6; color:#374151; }
         .dark .search-clear-btn:hover { background:#374151; color:#f3f4f6; }
+        .search-pin-btn {
+            position: absolute;
+            right: 2.35rem;
+            top: 50%;
+            transform: translateY(-50%);
+            width: 2rem;
+            height: 2rem;
+            border-radius: 9999px;
+            display: none;
+            align-items: center;
+            justify-content: center;
+            color: #6366f1;
+            background: transparent;
+            border: 0;
+            cursor: pointer;
+            transition: background .15s ease, color .15s ease;
+        }
+        .search-pin-btn:hover { background: #eef2ff; color: #4338ca; }
+        .dark .search-pin-btn { color: #a5b4fc; }
+        .dark .search-pin-btn:hover { background: #312e81; color: #e0e7ff; }
+        .search-pin-btn.visible { display: inline-flex; }
         .filter-panel { border:1px solid #e5e7eb; border-radius:1rem; background:#fff; overflow:hidden; }
         .dark .filter-panel { border-color:#374151; background:#1f2937; }
         .filter-panel-header { display:flex; align-items:center; justify-content:space-between; gap:0.75rem; padding:0.65rem 0.8rem; }
@@ -1606,13 +1627,19 @@
                     <div class="search-input-wrap">
                         <i class="fas fa-search absolute left-3 top-1/2 -translate-y-1/2 text-gray-400 dark:text-gray-500"></i>
                         <input type="text" id="searchInput" placeholder="Search items..." autocomplete="off" aria-controls="searchSuggestions" aria-autocomplete="list"
-                               class="w-full pl-10 pr-11 py-2.5 rounded-xl border border-gray-200 dark:border-gray-700 bg-white dark:bg-gray-800 focus:outline-none focus:ring-2 focus:ring-indigo-500 text-gray-900 dark:text-gray-100 placeholder:text-gray-400 dark:placeholder:text-gray-500">
+                               class="w-full pl-10 pr-20 py-2.5 rounded-xl border border-gray-200 dark:border-gray-700 bg-white dark:bg-gray-800 focus:outline-none focus:ring-2 focus:ring-indigo-500 text-gray-900 dark:text-gray-100 placeholder:text-gray-400 dark:placeholder:text-gray-500">
+                        <button type="button" id="searchPinBtn" class="search-pin-btn" title="Add this search to the list" aria-label="Add this search to the list">
+                            <i class="fas fa-plus text-xs"></i>
+                        </button>
                         <button type="button" id="searchClearBtn" class="search-clear-btn" title="Clear search" aria-label="Clear search">
                             <i class="fas fa-times text-sm"></i>
                         </button>
                         <div id="searchSuggestions" class="search-suggestions hidden" role="listbox" aria-label="Top matching items"></div>
                     </div>
                     <button type="button" id="searchResultCount" class="search-result-count" aria-live="polite" aria-atomic="true" aria-expanded="false" aria-controls="searchSuggestions" title="Show/hide top matches">All items</button>
+                </div>
+                <div id="searchPinsWrapper" class="hidden mb-3">
+                    <div id="searchPinsRow" class="flex flex-wrap items-center gap-1.5"></div>
                 </div>
 
                 <!-- Primary create actions -->
@@ -2388,6 +2415,7 @@
         let formTags = [];
         let formAmounts = [];
         let activeTag = null;
+        let pinnedSearches = [];  // Committed queries; [] means single-search mode (default)
         let isLoading = false;
         // Keep loading indicators stable when user actions contain nested async stages.
         // Each nested withLoading() restores the parent message instead of hiding the overlay.
@@ -2490,6 +2518,7 @@
         const filterPanelToggle = document.getElementById('filterPanelToggle');
         const filterSummary = document.getElementById('filterSummary');
         const searchClearBtn = document.getElementById('searchClearBtn');
+        const searchPinBtn = document.getElementById('searchPinBtn');
         const sortOrderSelect = document.getElementById('sortOrderSelect');
         const chainViewToggle = document.getElementById('chainViewToggle');
         const chainViewIcon = document.getElementById('chainViewIcon');
@@ -7897,18 +7926,28 @@ async function callGoogleAPI(url, options = {}, retry = true) {
 
         // ---------- ARCHIVE ----------
         function getPreArchiveFilteredItems(options = {}) {
-            const exactItem = getExactItemIdSearchMatch();
+            const exactItem = getExactIdBypassItem();
             if (exactItem) return [exactItem];
 
             const ignoreCategory = !!options.ignoreCategory;
             const ignoreTag = !!options.ignoreTag;
-            const searchQuery = parseSearchQuery(document.getElementById('searchInput').value);
+            const searchOverride = options.searchOverride;
+            // When the caller wants to preview the effect of the current input
+            // alone (suggestion dropdown, badge count), it passes
+            // `searchOverride: 'current'`. Otherwise we use the union of
+            // current input + pinned queries.
+            const currentOnlyQuery = searchOverride === 'current'
+                ? parseSearchQuery(document.getElementById('searchInput').value)
+                : null;
             return (appData.items || []).filter(i => {
                 const itemCategory = i.category || 'Other';
                 const matchesCategory = ignoreCategory || activeCategory === 'All' || itemCategory.toLowerCase() === activeCategory.toLowerCase();
                 const itemTags = (i.tags || []).map(t => String(t).toLowerCase());
                 const matchesTag = ignoreTag || !activeTag || itemTags.includes(activeTag.toLowerCase());
-                return matchesCategory && matchesTag && itemMatchesSearch(i, searchQuery);
+                const matchesSearch = currentOnlyQuery
+                    ? itemMatchesSearch(i, currentOnlyQuery)
+                    : itemMatchesAnyActiveSearch(i);
+                return matchesCategory && matchesTag && matchesSearch;
             });
         }
 
@@ -7947,7 +7986,7 @@ async function callGoogleAPI(url, options = {}, retry = true) {
         }
 
         function getFacetFilteredItems(options = {}) {
-            const exactItem = getExactItemIdSearchMatch();
+            const exactItem = getExactIdBypassItem();
             if (exactItem) return [exactItem];
 
             let filtered = getPreArchiveFilteredItems(options);
@@ -8561,7 +8600,130 @@ async function callGoogleAPI(url, options = {}, retry = true) {
         }
 
         function isExactItemIdSearch() {
-            return !!getExactItemIdSearchMatch();
+            // The "exact item ID lookup" bypass only applies in single-search
+            // mode. With pins active, an ID in the input is just another query
+            // in the union and must respect category/tag/archive filters.
+            return !!getExactIdBypassItem();
+        }
+
+        // Returns the exact-match item only when no searches are pinned.
+        // Used by filter functions to decide whether to bypass category/tag
+        // filters for an exact-ID lookup.
+        function getExactIdBypassItem() {
+            if (pinnedSearches.length !== 0) return null;
+            return getExactItemIdSearchMatch();
+        }
+
+        // Collects the active queries: current input (if any) first, then
+        // every pinned query. Empty array means "no search filter at all".
+        function parseActiveQueries() {
+            const queries = [];
+            const currentInput = (document.getElementById('searchInput')?.value || '').trim();
+            if (currentInput) queries.push(currentInput);
+            pinnedSearches.forEach(q => {
+                const trimmed = String(q || '').trim();
+                if (trimmed) queries.push(trimmed);
+            });
+            return queries;
+        }
+
+        // True when the item matches ANY of the currently active queries.
+        // Returns true when there are no active queries (no filter).
+        function itemMatchesAnyActiveSearch(item) {
+            const queries = parseActiveQueries();
+            if (!queries.length) return true;
+            for (const q of queries) {
+                if (itemMatchesSearch(item, parseSearchQuery(q))) return true;
+            }
+            return false;
+        }
+
+        // Turn the current search input into a pinned chip and clear the input.
+        // Enter key or "+" button both call this.
+        function pinCurrentSearch() {
+            const input = document.getElementById('searchInput');
+            const query = (input?.value || '').trim();
+            if (!query) return;
+            // Duplicate pin: just clear the input, no need to add a second chip.
+            if (pinnedSearches.some(q => q.toLowerCase() === query.toLowerCase())) {
+                input.value = '';
+                persistSearchQuery('');
+                hideSearchSuggestions();
+                updateSearchUI();
+                renderAll();
+                return;
+            }
+            pinnedSearches.push(query);
+            input.value = '';
+            persistSearchPins();
+            persistSearchQuery('');
+            hideSearchSuggestions();
+            updateSearchUI();
+            renderAll();
+            toastInfo(`Added "${query}" to the search list.`);
+        }
+
+        function removePinnedSearch(idx) {
+            if (idx < 0 || idx >= pinnedSearches.length) return;
+            const removed = pinnedSearches.splice(idx, 1)[0];
+            persistSearchPins();
+            renderAll();
+            toastInfo(`Removed "${removed}" from the search list.`);
+        }
+
+        function clearAllPinnedSearches() {
+            if (!pinnedSearches.length) return;
+            pinnedSearches = [];
+            persistSearchPins();
+            renderAll();
+        }
+
+        function persistSearchPins() {
+            try {
+                if (pinnedSearches.length) {
+                    localStorage.setItem('expire_searchPins', JSON.stringify(pinnedSearches));
+                } else {
+                    localStorage.removeItem('expire_searchPins');
+                }
+            } catch (_) {}
+        }
+
+        function restoreSearchPins() {
+            try {
+                const stored = localStorage.getItem('expire_searchPins');
+                if (!stored) return;
+                const parsed = JSON.parse(stored);
+                if (Array.isArray(parsed)) {
+                    pinnedSearches = parsed
+                        .filter(q => typeof q === 'string' && q.trim())
+                        .map(q => q.trim());
+                }
+            } catch (_) {
+                pinnedSearches = [];
+            }
+        }
+
+        function renderSearchPins() {
+            const wrapper = document.getElementById('searchPinsWrapper');
+            const container = document.getElementById('searchPinsRow');
+            if (!wrapper || !container) return;
+            if (!pinnedSearches.length) {
+                wrapper.classList.add('hidden');
+                container.innerHTML = '';
+                return;
+            }
+            wrapper.classList.remove('hidden');
+            const chips = pinnedSearches.map((q, idx) => `
+                <span class="inline-flex items-center gap-1 text-xs px-2.5 py-1 rounded-full bg-indigo-100 dark:bg-indigo-900/40 text-indigo-700 dark:text-indigo-200 border border-indigo-200 dark:border-indigo-700 font-medium">
+                    <i class="fas fa-search text-[9px] opacity-60" aria-hidden="true"></i>
+                    <span class="max-w-[140px] truncate">${escapeHtml(q)}</span>
+                    <button type="button" onclick="removePinnedSearch(${idx})" class="hover:text-red-500 dark:hover:text-red-400 ml-0.5" title="Remove this search" aria-label="Remove this search">&times;</button>
+                </span>
+            `).join('');
+            const clearAll = pinnedSearches.length > 1
+                ? `<button type="button" onclick="clearAllPinnedSearches()" class="text-xs text-gray-500 dark:text-gray-400 hover:text-red-500 dark:hover:text-red-400 underline underline-offset-2 ml-1">Clear all</button>`
+                : '';
+            container.innerHTML = `<span class="text-[11px] font-semibold text-gray-500 dark:text-gray-400 uppercase tracking-wide mr-1">Searches:</span>${chips}${clearAll}`;
         }
 
         function itemMatchesSearch(item, query) {
@@ -8576,6 +8738,7 @@ async function callGoogleAPI(url, options = {}, retry = true) {
             const input = document.getElementById('searchInput');
             const hasSearch = !!input?.value.trim();
             searchClearBtn.style.display = hasSearch ? 'inline-flex' : 'none';
+            if (searchPinBtn) searchPinBtn.classList.toggle('visible', hasSearch);
             if (input) {
                 const exactMatch = getExactItemIdSearchMatch(input.value);
                 input.title = exactMatch
@@ -8594,7 +8757,24 @@ async function callGoogleAPI(url, options = {}, retry = true) {
             if (!input || !panel || !countEl) return;
 
             const queryText = input.value.trim();
-            let matches = filterItems();
+            let matches;
+            if (queryText) {
+                // The suggestion dropdown and badge count reflect ONLY the
+                // current input, so the user can see how many hits
+                // "something_2" would give before they pin it.
+                const exactMatch = getExactItemIdSearchMatch();
+                if (exactMatch) {
+                    matches = [exactMatch];
+                } else {
+                    matches = applyStatFilter(applyArchiveAndDoneFilters(
+                        getPreArchiveFilteredItems({ searchOverride: 'current' })
+                    ));
+                }
+            } else {
+                // No input: the count reflects the current view (which may
+                // still be filtered by pinned searches).
+                matches = filterItems();
+            }
             const chainMetadata = buildChainMetadata(appData.items || []);
             if (chainViewMode === 'latest' && !isExactItemIdSearch()) {
                 matches = getVisibleLatestChainItems(matches, chainMetadata);
@@ -8679,6 +8859,12 @@ async function callGoogleAPI(url, options = {}, retry = true) {
         function searchForItemId(itemId, focusSearch = true) {
             const input = document.getElementById('searchInput');
             if (!input || itemId === undefined || itemId === null) return;
+            // "Find this item" is a focused single-item view: clear pins so
+            // the exact-item bypass kicks in and only that item is shown.
+            if (pinnedSearches.length) {
+                pinnedSearches = [];
+                persistSearchPins();
+            }
             // Use the compact display/search form in the search box.
             input.value = getDisplayItemId(itemId);
             persistSearchQuery(input.value);
@@ -8801,7 +8987,9 @@ async function callGoogleAPI(url, options = {}, retry = true) {
         function getBaseFilteredItems() {
             // Exact item-ID search is a direct lookup and intentionally bypasses
             // archive/done filters so the requested item is always visible.
-            const exactItem = getExactItemIdSearchMatch();
+            // Only in single-search mode; with pins active, the input is just
+            // another query in the union.
+            const exactItem = getExactIdBypassItem();
             if (exactItem) return [exactItem];
 
             // Search covers the same fields as before: name, notes, category, tags, and attachment filenames.
@@ -9062,7 +9250,7 @@ async function callGoogleAPI(url, options = {}, retry = true) {
         }
 
         function filterItems() {
-            const exactItem = getExactItemIdSearchMatch();
+            const exactItem = getExactIdBypassItem();
             if (exactItem) return [exactItem];
             return applyStatFilter(getBaseFilteredItems());
         }
@@ -9927,6 +10115,7 @@ async function callGoogleAPI(url, options = {}, retry = true) {
             updateFilterUI();
             updateSearchUI();
             updateViewModeUI();
+            renderSearchPins();
             renderItems();
             updateSearchSuggestionsContent();
             if (historyModalItemId && itemHistoryModal && !itemHistoryModal.classList.contains('hidden')) {
@@ -9945,6 +10134,7 @@ async function callGoogleAPI(url, options = {}, retry = true) {
             else { testBanner.style.display = 'none'; exitTestBtn.style.display = 'none'; logoutBtn.style.display = 'inline-block'; settingsBtn.style.display = 'block'; }
             updateAccountEmailUI();
             restoreSearchQuery();
+            restoreSearchPins();
             updateArchivedToggleUI();
             updateFilterUI();
             updateViewModeUI();
@@ -10255,6 +10445,7 @@ async function callGoogleAPI(url, options = {}, retry = true) {
         updateDoneToggleUI();
         if (filterPanelToggle) filterPanelToggle.onclick = toggleFilters;
         if (searchClearBtn) searchClearBtn.onclick = clearSearch;
+        if (searchPinBtn) searchPinBtn.addEventListener('click', pinCurrentSearch);
         if (sortOrderSelect) sortOrderSelect.addEventListener('change', (e) => setSortDirectionFromSelect(e.target.value));
         if (chainViewToggle) chainViewToggle.onclick = toggleChainView;
         if (viewModeToggle) viewModeToggle.onclick = toggleCompactView;
@@ -10307,6 +10498,12 @@ async function callGoogleAPI(url, options = {}, retry = true) {
             if (e.key === 'Escape' && searchInputEl.value) {
                 e.preventDefault();
                 clearSearch();
+                return;
+            }
+            if (e.key === 'Enter' && searchInputEl.value.trim()) {
+                e.preventDefault();
+                pinCurrentSearch();
+                return;
             }
         });
         updateSearchUI();
