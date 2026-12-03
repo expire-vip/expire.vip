@@ -1820,8 +1820,8 @@
                     <label class="mt-3 inline-flex items-start gap-2 cursor-pointer text-sm font-medium text-gray-600 dark:text-gray-400 select-none">
                         <input type="checkbox" id="itemLifetimeIgnoreEnd" onchange="updateLifetimePreview()" class="rounded border-gray-300 dark:border-gray-600 text-indigo-600 focus:ring-indigo-500 w-4 h-4 mt-0.5 flex-shrink-0">
                         <span>
-                            <span class="block">Track from today (ignore end date)</span>
-                            <span class="block text-xs text-gray-400 dark:text-gray-500 font-normal mt-0.5">Lifetime keeps counting days from the reference date. Useful for "how long ago did I buy this".</span>
+                            <span class="block">Ignore item expiration date</span>
+                            <span class="block text-xs text-gray-400 dark:text-gray-500 font-normal mt-0.5">Lifetime uses the End date above if set, otherwise today. It won't fall back to the item's expiration date. Useful for "how long ago did I buy this".</span>
                         </span>
                     </label>
                 </div>
@@ -9277,11 +9277,13 @@ async function callGoogleAPI(url, options = {}, retry = true) {
 
         function getEffectiveLifetimeEndDate(item) {
             if (!item || !item.referenceDate) return '';
-            // When "Track from today" is checked, we deliberately ignore any
-            // stored end date (and expiration). The lifetime is computed from
-            // the reference date to today, and keeps growing over time.
-            if (item.lifetimeIgnoreEnd) return '';
+            // Priority order for the lifetime's effective end date:
+            //   1. The lifetime-specific End date (item.endDate), if set.
+            //   2. The item's expiration date (item.date), unless the user
+            //      has explicitly opted out via "Ignore item expiration date".
+            //   3. Today (returned as '' here, handled as "ongoing" by callers).
             if (item.endDate) return item.endDate;
+            if (item.lifetimeIgnoreEnd) return '';
             if (item.date && !item.noExpiration) return item.date;
             return '';
         }
@@ -9308,32 +9310,35 @@ async function callGoogleAPI(url, options = {}, retry = true) {
             const el = document.getElementById('itemLifetimePreview');
             if (!el) return;
             const reference = document.getElementById('itemReferenceDate')?.value || '';
-            const ignoreEndCheckbox = document.getElementById('itemLifetimeIgnoreEnd');
-            const ignoreEnd = ignoreEndCheckbox?.checked === true;
+            const ignoreExpirationCheckbox = document.getElementById('itemLifetimeIgnoreEnd');
+            const ignoreExpiration = ignoreExpirationCheckbox?.checked === true;
             const explicitEnd = document.getElementById('itemEndDate')?.value || '';
             const noExpiration = document.getElementById('itemNoDate')?.checked;
             const expiry = document.getElementById('itemDate')?.value || '';
 
             // The checkbox is only meaningful when a reference date is set.
-            // Disable the checkbox when there's no reference date, and
-            // auto-disable the end-date input when it's being ignored.
-            if (ignoreEndCheckbox) ignoreEndCheckbox.disabled = !reference;
-            const endInput = document.getElementById('itemEndDate');
-            if (endInput) endInput.disabled = ignoreEnd;
+            if (ignoreExpirationCheckbox) ignoreExpirationCheckbox.disabled = !reference;
 
             if (!reference) {
                 el.textContent = '—';
                 return;
             }
 
+            // Priority order for the lifetime's effective end date:
+            //   1. Lifetime End date, if the user set one.
+            //   2. The item's expiration date, if not opted out and available.
+            //   3. Today (track from reference date, keep growing).
             let end;
             let isOngoing;
-            if (ignoreEnd) {
+            if (explicitEnd) {
+                end = explicitEnd;
+                isOngoing = false;
+            } else if (!ignoreExpiration && !noExpiration && expiry) {
+                end = expiry;
+                isOngoing = false;
+            } else {
                 end = getTodayDateString();
                 isOngoing = true;
-            } else {
-                end = explicitEnd || ((!noExpiration && expiry) ? expiry : getTodayDateString());
-                isOngoing = !explicitEnd && (noExpiration || !expiry);
             }
 
             if (getDateOnly(end) < getDateOnly(reference)) {
