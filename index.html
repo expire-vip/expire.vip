@@ -1823,6 +1823,27 @@
                         <span>Show notes in the item list by default</span>
                     </label>
                 </div>
+                <div id="amountsSection" class="border-t border-gray-200 dark:border-gray-700 pt-4">
+                    <div class="flex items-center justify-between mb-2">
+                        <label class="block text-sm font-medium text-gray-700 dark:text-gray-300">Amounts</label>
+                        <span id="amountCount" class="text-xs text-gray-400 dark:text-gray-500">0 entries</span>
+                    </div>
+
+                    <div id="amountsList" class="space-y-1.5 mb-2"></div>
+                    <div id="amountsTotals" class="hidden text-xs font-semibold text-emerald-700 dark:text-emerald-300 mb-2"></div>
+
+                    <div class="flex items-center gap-2 flex-wrap">
+                        <input type="number" id="amountValue" min="0" step="0.01" inputmode="decimal" placeholder="0.00" class="w-24 flex-shrink-0 h-10 px-3 border border-gray-300 dark:border-gray-600 rounded-xl bg-white dark:bg-gray-700 text-gray-900 dark:text-gray-100 placeholder-gray-400 dark:placeholder-gray-500 focus:ring-2 focus:ring-indigo-500 outline-none box-border text-sm">
+                        <select id="amountCurrency" class="w-20 flex-shrink-0 h-10 px-2 border border-gray-300 dark:border-gray-600 rounded-xl bg-white dark:bg-gray-700 text-gray-900 dark:text-gray-100 box-border text-sm">
+                            <option value="RON">RON</option>
+                            <option value="EUR">EUR</option>
+                            <option value="USD">USD</option>
+                        </select>
+                        <input type="text" id="amountNote" maxlength="80" placeholder="Note (optional)" class="flex-1 min-w-[100px] h-10 px-3 border border-gray-300 dark:border-gray-600 rounded-xl bg-white dark:bg-gray-700 text-gray-900 dark:text-gray-100 placeholder-gray-400 dark:placeholder-gray-500 focus:ring-2 focus:ring-indigo-500 outline-none box-border text-sm">
+                        <button type="button" onclick="addAmountToForm()" class="bg-emerald-600 hover:bg-emerald-700 text-white px-3.5 h-10 rounded-xl text-sm font-medium transition flex-shrink-0">+ Add</button>
+                    </div>
+                    <p class="text-xs text-gray-400 dark:text-gray-500 mt-2">Add individual payments. Totals are shown per currency.</p>
+                </div>
                 <div id="remindersSection">
                     <label class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-2">Current Reminders (max 5, ≤28 days)</label>
                     <div id="reminderChipsForm" class="flex flex-wrap gap-2 mb-1">
@@ -2365,6 +2386,7 @@
         let duplicatingItemId = null;
         let formReminders = [];
         let formTags = [];
+        let formAmounts = [];
         let activeTag = null;
         let isLoading = false;
         // Keep loading indicators stable when user actions contain nested async stages.
@@ -3433,6 +3455,7 @@ async function callGoogleAPI(url, options = {}, retry = true) {
                 if (item.skipCalendar === undefined) item.skipCalendar = false;
                 if (item.calendarId === undefined) item.calendarId = '';
                 if (item.calendarName === undefined) item.calendarName = '';
+                if (!Array.isArray(item.amounts)) item.amounts = [];
                 // Ensure attachments array exists
                 if (item.attachments === undefined) item.attachments = [];
                 // Linked attachments point to an existing physical Drive file; they are not duplicates.
@@ -3625,6 +3648,8 @@ async function callGoogleAPI(url, options = {}, retry = true) {
                 } : { enabled: false, value: 1, unit: 'years', base: 'previous' },
                 skipCalendar: item.skipCalendar === true,
                 calendarId: item.calendarId || '',
+                amounts: canonicalizeHistoryArray(item.amounts || [], (a, b) => String(a.id || '').localeCompare(String(b.id || '')))
+                    .map(a => ({ id: a.id || '', value: Number(a.value) || 0, currency: a.currency || 'RON', note: a.note || '' })),
                 attachments,
                 showNotes: item.showNotes !== false
             };
@@ -3657,6 +3682,7 @@ async function callGoogleAPI(url, options = {}, retry = true) {
             add('renewal', b.renewal || {}, a.renewal || {});
             add('skipCalendar', !!b.skipCalendar, !!a.skipCalendar);
             add('calendarId', b.calendarId || '', a.calendarId || '');
+            add('amounts', b.amounts || [], a.amounts || []);
             add('attachments', b.attachments || [], a.attachments || []);
             add('showNotes', b.showNotes !== false, a.showNotes !== false);
             return changes;
@@ -3930,6 +3956,10 @@ async function callGoogleAPI(url, options = {}, retry = true) {
                 case 'showNotes': return value ? 'Shown' : 'Hidden';
                 case 'skipCalendar': return value ? 'No calendar event' : 'With calendar event';
                 case 'calendarId': return value ? (cachedCalendarList?.find(c => c.id === value)?.summary || value) : 'Primary calendar';
+                case 'amounts': {
+                    if (!value || !value.length) return 'None';
+                    return formatAmountSummary(value) || 'None';
+                }
                 case 'attachments': return value && value.length ? `${value.length} file${value.length === 1 ? '' : 's'}` : 'None';
                 default: return String(value ?? '');
             }
@@ -6295,8 +6325,9 @@ async function callGoogleAPI(url, options = {}, retry = true) {
             if (editingItemId !== null) {
                 const idx = appData.items.findIndex(i => i.id === editingItemId);
                 if (idx !== -1) {
-                    // Just update attachments on the existing item
+                    // Just update attachments (and current amounts) on the existing item
                     appData.items[idx].attachments = [...formAttachments];
+                    appData.items[idx].amounts = formAmounts.map(a => ({ ...a }));
                     // Save to cloud
                     if (isTestMode) {
                         localStorage.setItem('expire_testData', JSON.stringify(appData));
@@ -6342,7 +6373,8 @@ async function callGoogleAPI(url, options = {}, retry = true) {
                     const sel = document.getElementById('itemCalendarSelect');
                     if (!sel || !sel.value) return '';
                     return sel.options[sel.selectedIndex]?.textContent || '';
-                })()
+                })(),
+                amounts: formAmounts.map(a => ({ ...a }))
             };
 
             appData.items.push(newItem);
@@ -6444,6 +6476,7 @@ async function callGoogleAPI(url, options = {}, retry = true) {
                 showNotes: document.getElementById('itemShowNotes').checked,
                 skipCalendar: document.getElementById('itemSkipCalendar').checked,
                 calendarId: document.getElementById('itemCalendarSelect')?.value || '',
+                amounts: JSON.stringify(formAmounts),
                 notes: document.getElementById('itemNotes').value,
                 tags: [...formTags],
                 reminders: JSON.stringify(formReminders),
@@ -6466,6 +6499,7 @@ async function callGoogleAPI(url, options = {}, retry = true) {
                 showNotes: document.getElementById('itemShowNotes').checked,
                 skipCalendar: document.getElementById('itemSkipCalendar').checked,
                 calendarId: document.getElementById('itemCalendarSelect')?.value || '',
+                amounts: JSON.stringify(formAmounts),
                 notes: document.getElementById('itemNotes').value,
                 tags: [...formTags],
                 reminders: JSON.stringify(formReminders),
@@ -6571,6 +6605,14 @@ async function callGoogleAPI(url, options = {}, retry = true) {
             // Ensure time section is visible
             const timeSection = document.getElementById('timeSection');
             if (timeSection) timeSection.style.display = 'block';
+            formAmounts = [];
+            renderFormAmounts();
+            const amountValueResetAdd = document.getElementById('amountValue');
+            if (amountValueResetAdd) amountValueResetAdd.value = '';
+            const amountCurrencyResetAdd = document.getElementById('amountCurrency');
+            if (amountCurrencyResetAdd) amountCurrencyResetAdd.value = 'RON';
+            const amountNoteResetAdd = document.getElementById('amountNote');
+            if (amountNoteResetAdd) amountNoteResetAdd.value = '';
             formReminders = [{ value: 28, unit: 'days', method: 'email' }, { value: 7, unit: 'days', method: 'email' }];
             renderReminderChipsForm();
             formTags = [];
@@ -6646,6 +6688,14 @@ async function callGoogleAPI(url, options = {}, retry = true) {
             document.getElementById('itemCalendarContainer').classList.toggle('hidden', noExpiration || item.skipCalendar === true);
             fetchAndPopulateCalendarList();
             updateLifetimePreview();
+            formAmounts = item.amounts ? item.amounts.map(a => ({ ...a })) : [];
+            renderFormAmounts();
+            const amountValueEdit = document.getElementById('amountValue');
+            if (amountValueEdit) amountValueEdit.value = '';
+            const amountCurrencyEdit = document.getElementById('amountCurrency');
+            if (amountCurrencyEdit) amountCurrencyEdit.value = formAmounts[0]?.currency || 'RON';
+            const amountNoteEdit = document.getElementById('amountNote');
+            if (amountNoteEdit) amountNoteEdit.value = '';
             formReminders = item.reminders ? [...item.reminders] : [];
             renderReminderChipsForm();
             formTags = item.tags ? [...item.tags] : [];
@@ -6783,6 +6833,115 @@ async function callGoogleAPI(url, options = {}, retry = true) {
             if (formReminders.length === 0) {
                 container.innerHTML = `<span class="text-xs text-gray-400 dark:text-gray-500 italic">No reminders added.</span>`;
             }
+        }
+
+        // ---------- MONEY AMOUNTS ----------
+        function formatCurrencyValue(value, currency) {
+            const num = Math.round((Number(value) || 0) * 100) / 100;
+            const isWhole = num === Math.floor(num);
+            let formatted;
+            try {
+                formatted = new Intl.NumberFormat(undefined, {
+                    minimumFractionDigits: isWhole ? 0 : 2,
+                    maximumFractionDigits: 2
+                }).format(num);
+            } catch (_) {
+                formatted = String(num);
+            }
+            return `${formatted} ${currency || ''}`.trim();
+        }
+
+        function getAmountTotalsByCurrency(amounts) {
+            const totals = {};
+            (amounts || []).forEach(a => {
+                if (!a || !a.currency) return;
+                const v = Number(a.value) || 0;
+                totals[a.currency] = (totals[a.currency] || 0) + v;
+            });
+            return totals;
+        }
+
+        function formatAmountSummary(amounts) {
+            const totals = getAmountTotalsByCurrency(amounts);
+            return Object.keys(totals)
+                .map(c => formatCurrencyValue(totals[c], c))
+                .join(' · ');
+        }
+
+        function renderFormAmounts() {
+            const list = document.getElementById('amountsList');
+            const totals = document.getElementById('amountsTotals');
+            const countEl = document.getElementById('amountCount');
+            if (!list) return;
+            if (countEl) {
+                countEl.textContent = `${formAmounts.length} ${formAmounts.length === 1 ? 'entry' : 'entries'}`;
+            }
+            if (!formAmounts.length) {
+                list.innerHTML = `<p class="text-xs text-gray-400 dark:text-gray-500 italic py-1">No amounts added yet.</p>`;
+                if (totals) {
+                    totals.classList.add('hidden');
+                    totals.textContent = '';
+                }
+                return;
+            }
+            list.innerHTML = formAmounts.map((a, idx) => `
+                <div class="flex items-center gap-2 p-2 bg-gray-50 dark:bg-gray-700/50 rounded-xl border border-gray-100 dark:border-gray-700">
+                    <span class="font-semibold text-sm flex-shrink-0 text-emerald-700 dark:text-emerald-300">${escapeHtml(formatCurrencyValue(a.value, a.currency))}</span>
+                    <span class="text-xs text-gray-500 dark:text-gray-400 flex-1 min-w-0 truncate" title="${escapeHtml(a.note || '')}">${escapeHtml(a.note || '')}</span>
+                    <button type="button" onclick="removeAmountFromForm(${idx})" class="text-gray-400 hover:text-red-500 p-1 rounded transition" title="Remove amount" aria-label="Remove amount">×</button>
+                </div>
+            `).join('');
+            if (totals) {
+                totals.classList.remove('hidden');
+                totals.textContent = `Total: ${formatAmountSummary(formAmounts)}`;
+            }
+        }
+
+        function addAmountToForm() {
+            const valueInput = document.getElementById('amountValue');
+            const currencyInput = document.getElementById('amountCurrency');
+            const noteInput = document.getElementById('amountNote');
+            if (!valueInput || !currencyInput) return;
+
+            const raw = (valueInput.value || '').trim();
+            if (!raw) {
+                showToast('Please enter an amount.');
+                valueInput.focus();
+                return;
+            }
+            const parsed = parseFloat(raw);
+            if (!Number.isFinite(parsed) || parsed < 0) {
+                showToast('Please enter a valid non-negative amount.');
+                valueInput.focus();
+                return;
+            }
+            const value = Math.round(parsed * 100) / 100;
+            if (value <= 0) {
+                showToast('Amount must be greater than zero.');
+                valueInput.focus();
+                return;
+            }
+            const currency = currencyInput.value || 'RON';
+            const note = (noteInput?.value || '').trim().slice(0, 80);
+
+            formAmounts.push({
+                id: `amt_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
+                value,
+                currency,
+                note,
+                addedDate: getTodayDateString()
+            });
+
+            valueInput.value = '';
+            if (noteInput) noteInput.value = '';
+            valueInput.focus();
+            renderFormAmounts();
+        }
+
+        function removeAmountFromForm(idx) {
+            if (idx < 0 || idx >= formAmounts.length) return;
+            formAmounts.splice(idx, 1);
+            renderFormAmounts();
         }
 
         // ---------- DUPLICATE / RENEW ITEM ----------
@@ -7625,6 +7784,7 @@ async function callGoogleAPI(url, options = {}, retry = true) {
                         doneAt: '',
                         parentStateAction: resolvedParentAction,
                         attachments: [],
+                        amounts: [],
                         previewAttachments: [],
                         showNotes: item.showNotes !== false,
                         skipCalendar: item.skipCalendar === true,
@@ -8140,6 +8300,7 @@ async function callGoogleAPI(url, options = {}, retry = true) {
                             doneAt: old.doneAt || '',
                             parentStateAction: old.parentStateAction || '',
                             attachments: [...formAttachments],
+                            amounts: formAmounts.map(a => ({ ...a })),
                             showNotes,
                             skipCalendar,
                             calendarId: selectedCalendarId || '',
@@ -8195,6 +8356,7 @@ async function callGoogleAPI(url, options = {}, retry = true) {
                             doneAt: '',
                             parentStateAction: '',
                             attachments: [...formAttachments],
+                            amounts: formAmounts.map(a => ({ ...a })),
                             previewAttachments: [],
                             showNotes,
                             skipCalendar,
@@ -8372,9 +8534,13 @@ async function callGoogleAPI(url, options = {}, retry = true) {
             const itemCategory = item.category || 'Other';
             const itemTags = item.tags || [];
             const attachmentNames = (item.attachments || []).map(a => a && a.name ? a.name : '');
+            const amountsText = (item.amounts || []).map(a => {
+                if (!a) return '';
+                return `${a.value ?? ''} ${a.currency || ''} ${a.note || ''}`.trim();
+            }).filter(Boolean).join(' ');
             const displayId = getDisplayItemId(item.id);
             return normalizeSearchText([
-                item.id || '', displayId, item.name || '', item.notes || '', itemCategory, ...itemTags, ...attachmentNames
+                item.id || '', displayId, item.name || '', item.notes || '', itemCategory, ...itemTags, ...attachmentNames, amountsText
             ].join(' '));
         }
 
@@ -9265,6 +9431,10 @@ async function callGoogleAPI(url, options = {}, retry = true) {
                 const calendarBadge = calendarDisplayName
                     ? `<span class="inline-flex items-center gap-1 max-w-[160px] text-xs bg-indigo-100 dark:bg-indigo-900/40 text-indigo-700 dark:text-indigo-300 px-2 py-0.5 rounded-full font-medium ml-1" title="Events on ${escapeHtml(calendarDisplayName)}"><span aria-hidden="true">📅</span><span class="truncate">${escapeHtml(calendarDisplayName)}</span></span>`
                     : '';
+                const amountsSummary = formatAmountSummary(item.amounts || []);
+                const amountsBadge = amountsSummary
+                    ? `<span class="inline-flex items-center gap-1 max-w-[200px] text-xs bg-emerald-100 dark:bg-emerald-900/40 text-emerald-700 dark:text-emerald-300 px-2 py-0.5 rounded-full font-medium ml-1" title="Total per currency"><span aria-hidden="true">💰</span><span class="truncate">${escapeHtml(amountsSummary)}</span></span>`
+                    : '';
 
                 const isCompactExpanded = compactView && expandedCompactItems.has(item.id);
                 const displayItemId = getDisplayItemId(item.id);
@@ -9279,6 +9449,7 @@ async function callGoogleAPI(url, options = {}, retry = true) {
                                     ${doneBadge}
                                     ${skipCalendarBadge}
                                     ${calendarBadge}
+                                    ${amountsBadge}
                                     ${getChainBadgeHtml(item, chainMetadata)}
                                 </div>
                                 <h2 class="font-bold text-gray-900 dark:text-gray-100 mt-0.5 truncate">${escapeHtml(item.name)}</h2>
@@ -10144,6 +10315,12 @@ async function callGoogleAPI(url, options = {}, retry = true) {
         updateViewModeUI();
         updateListOrderingUI();
         document.getElementById('itemNotes').addEventListener('input', updateNotesCharCount);
+        ['amountValue', 'amountNote'].forEach(id => {
+            const el = document.getElementById(id);
+            if (el) el.addEventListener('keydown', (e) => {
+                if (e.key === 'Enter') { e.preventDefault(); addAmountToForm(); }
+            });
+        });
         
         const tagInputEl = document.getElementById('tagInput');
         if (tagInputEl) {
