@@ -7658,6 +7658,7 @@ async function callGoogleAPI(url, options = {}, retry = true) {
             }
             closeDuplicatePicker();
             searchForItemId(item.id, false);
+            setTimeout(() => scrollToItemCard(item.id), 100);
         }
 
         function selectDuplicatePickerItem(itemId, action = 'duplicate') {
@@ -7902,7 +7903,14 @@ async function callGoogleAPI(url, options = {}, retry = true) {
                     renderAll();
                     closeDuplicateModal();
                 });
-                if (newItem?.id) searchForItemId(newItem.id);
+                if (newItem?.id) {
+                    searchForItemId(newItem.id);
+                    // If the new item is visible in the resulting view (which it
+                    // usually is when a chain pin like "daily food" is active),
+                    // scroll it into view. If not, scrollToItemCard shows a
+                    // non-blocking toast so the user knows why.
+                    setTimeout(() => scrollToItemCard(newItem.id), 100);
+                }
                 toastSuccess(isRenew
                     ? (resolvedParentAction === 'done' ? 'Renewed item created; previous item marked done.' : 'Renewed item created.')
                     : (resolvedParentAction === 'done' ? 'Duplicate created; previous item marked done.' : 'Duplicate created.'));
@@ -8461,6 +8469,7 @@ async function callGoogleAPI(url, options = {}, retry = true) {
             if (document.getElementById('itemModal').classList.contains('hidden')) {
                 if (!wasEditing && newlyCreatedItemId) {
                     searchForItemId(newlyCreatedItemId);
+                    setTimeout(() => scrollToItemCard(newlyCreatedItemId), 100);
                 }
                 showToast(wasEditing ? 'Updated.' : 'Added.');
             }
@@ -8733,13 +8742,22 @@ async function callGoogleAPI(url, options = {}, retry = true) {
                 return;
             }
             wrapper.classList.remove('hidden');
-            const chips = pinnedSearches.map((q, idx) => `
-                <span class="inline-flex items-center gap-1 text-xs px-2.5 py-1 rounded-full bg-indigo-100 dark:bg-indigo-900/40 text-indigo-700 dark:text-indigo-200 border border-indigo-200 dark:border-indigo-700 font-medium">
+            const chips = pinnedSearches.map((q, idx) => {
+                // If the pinned query is an exact item ID, append the item's
+                // title so the chip reads "<id> · <title>" instead of a bare
+                // id string. Non-ID pins are shown as-is.
+                const matchItem = getExactItemIdSearchMatch(q);
+                const displayText = matchItem
+                    ? `${q} · ${matchItem.name || '(untitled)'}`
+                    : q;
+                return `
+                <span title="${escapeHtml(displayText)}" class="inline-flex items-center gap-1 text-xs px-2.5 py-1 rounded-full bg-indigo-100 dark:bg-indigo-900/40 text-indigo-700 dark:text-indigo-200 border border-indigo-200 dark:border-indigo-700 font-medium">
                     <i class="fas fa-search text-[9px] opacity-60" aria-hidden="true"></i>
-                    <span class="max-w-[140px] truncate">${escapeHtml(q)}</span>
+                    <span class="max-w-[220px] truncate">${escapeHtml(displayText)}</span>
                     <button type="button" onclick="removePinnedSearch(${idx})" class="hover:text-red-500 dark:hover:text-red-400 ml-0.5" title="Remove this search" aria-label="Remove this search">&times;</button>
                 </span>
-            `).join('');
+            `;
+            }).join('');
             const clearAll = pinnedSearches.length > 1
                 ? `<button type="button" onclick="clearAllPinnedSearches()" class="text-xs text-gray-500 dark:text-gray-400 hover:text-red-500 dark:hover:text-red-400 underline underline-offset-2 ml-1">Clear all</button>`
                 : '';
@@ -8879,12 +8897,10 @@ async function callGoogleAPI(url, options = {}, retry = true) {
         function searchForItemId(itemId, focusSearch = true) {
             const input = document.getElementById('searchInput');
             if (!input || itemId === undefined || itemId === null) return;
-            // "Find this item" is a focused single-item view: clear pins so
-            // the exact-item bypass kicks in and only that item is shown.
-            if (pinnedSearches.length) {
-                pinnedSearches = [];
-                persistSearchPins();
-            }
+            // Pinned searches are intentionally preserved here: the user's
+            // pinned views should survive a Duplicate, a Create, or a
+            // "find this item" click. The result is the union of the item
+            // in question (matched by its ID) and any pinned matches.
             // Use the compact display/search form in the search box.
             input.value = getDisplayItemId(itemId);
             persistSearchQuery(input.value);
