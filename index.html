@@ -1966,6 +1966,13 @@
                             <i class="fas fa-file-alt mr-1"></i> New Text File
                         </button>
                     </div>
+                    <label class="mt-3 inline-flex items-start gap-2 cursor-pointer text-sm font-medium text-gray-600 dark:text-gray-400 select-none">
+                        <input type="checkbox" id="itemEncryptUploads" onchange="persistEncryptOnUpload()" class="rounded border-gray-300 dark:border-gray-600 text-indigo-600 focus:ring-indigo-500 w-4 h-4 mt-0.5 flex-shrink-0">
+                        <span>
+                            <span class="block">🔒 Encrypt new uploads</span>
+                            <span class="block text-xs text-gray-400 dark:text-gray-500 font-normal mt-0.5">Files will be encrypted before upload. Requires the vault to be unlocked.</span>
+                        </span>
+                    </label>
                     <p class="text-xs text-gray-400 dark:text-gray-500 mt-2">Use Upload Files for existing photos/files, or Take Photo to capture a new image and inspect it with zoom before uploading. Multiple files can be selected at once; files larger than 5 MB trigger a warning.</p>
                 </div>
             </div>
@@ -2432,15 +2439,21 @@
                 <div class="p-3 bg-amber-50 dark:bg-amber-950/40 rounded-xl border border-amber-200 dark:border-amber-800 text-xs text-amber-800 dark:text-amber-200">
                     <strong>⚠️ Important:</strong> Item <strong>names, categories, tags, and amounts are NOT encrypted</strong>. Don't put secrets there. If you forget your passphrase and lose your recovery key, the encrypted data cannot be recovered by anyone — not by you, not by Google, not by this app.
                 </div>
-                <div>
-                    <label class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">Passphrase (min 8 characters)</label>
-                    <input type="text" id="vaultSetupPassphrase" autocomplete="off" spellcheck="false" autocorrect="off" autocapitalize="off" data-form-type="other" data-lpignore="true" data-1p-ignore="true" class="vault-mask-password w-full h-11 px-4 border border-gray-300 dark:border-gray-600 rounded-xl bg-white dark:bg-gray-700 text-gray-900 dark:text-gray-100">
-                </div>
-                <div>
-                    <label class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">Confirm passphrase</label>
-                    <input type="text" id="vaultSetupConfirm" autocomplete="off" spellcheck="false" autocorrect="off" autocapitalize="off" data-form-type="other" data-lpignore="true" data-1p-ignore="true" class="vault-mask-password w-full h-11 px-4 border border-gray-300 dark:border-gray-600 rounded-xl bg-white dark:bg-gray-700 text-gray-900 dark:text-gray-100">
-                </div>
-                <div id="vaultSetupError" class="hidden text-xs text-red-600 dark:text-red-400"></div>
+                <form id="vaultSetupForm" autocomplete="on" onsubmit="event.preventDefault(); submitVaultSetupStep1();">
+                    <input type="text" name="username" value="Expire.vip vault" autocomplete="username" tabindex="-1" aria-hidden="true" style="position:absolute;left:-9999px;width:1px;height:1px;opacity:0;">
+                    <div>
+                        <label class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">Passphrase (min 8 characters)</label>
+                        <input type="password" id="vaultSetupPassphrase" autocomplete="new-password" class="w-full h-11 px-4 border border-gray-300 dark:border-gray-600 rounded-xl bg-white dark:bg-gray-700 text-gray-900 dark:text-gray-100">
+                    </div>
+                    <div>
+                        <label class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">Confirm passphrase</label>
+                        <input type="password" id="vaultSetupConfirm" autocomplete="new-password" class="w-full h-11 px-4 border border-gray-300 dark:border-gray-600 rounded-xl bg-white dark:bg-gray-700 text-gray-900 dark:text-gray-100">
+                    </div>
+                    <div id="vaultSetupError" class="hidden text-xs text-red-600 dark:text-red-400"></div>
+                    <p class="text-[11px] text-gray-500 dark:text-gray-400 leading-relaxed">
+                        After creating the vault, Chrome will offer to save this passphrase as <code class="px-1 py-0.5 rounded bg-gray-100 dark:bg-gray-700 text-[10px]">Expire.vip vault</code> for quick autofill. If it doesn't prompt, you can add it manually in Chrome Settings → Passwords using site <code class="px-1 py-0.5 rounded bg-gray-100 dark:bg-gray-700 text-[10px]">expire.vip</code> and username <code class="px-1 py-0.5 rounded bg-gray-100 dark:bg-gray-700 text-[10px]">Expire.vip vault</code>.
+                    </p>
+                </form>
             </div>
             <div id="vaultSetupStep2" class="hidden p-5 space-y-3 overflow-y-auto">
                 <div class="flex items-center gap-2 text-green-600 dark:text-green-400"><i class="fas fa-check-circle"></i><span class="text-sm font-semibold">Vault created. Save your recovery key.</span></div>
@@ -2467,15 +2480,18 @@
                 <h3 class="text-lg font-semibold text-gray-900 dark:text-gray-100">Unlock vault</h3>
             </div>
             <div class="p-5 space-y-3">
-                <div id="vaultUnlockPassSection">
-                    <label class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">Passphrase</label>
-                    <input type="text" id="vaultUnlockPass" autocomplete="off" spellcheck="false" autocorrect="off" autocapitalize="off" data-form-type="other" data-lpignore="true" data-1p-ignore="true" class="vault-mask-password w-full h-11 px-4 border border-gray-300 dark:border-gray-600 rounded-xl bg-white dark:bg-gray-700 text-gray-900 dark:text-gray-100">
-                </div>
-                <div id="vaultUnlockRecSection" class="hidden">
-                    <label class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">Recovery key</label>
-                    <input type="text" id="vaultUnlockRec" autocomplete="off" placeholder="XXXXX-XXXXX-XXXXX-XXXXX-XXXXX-XXXXX-XXXXX-XXXXX" class="w-full h-11 px-4 border border-gray-300 dark:border-gray-600 rounded-xl bg-white dark:bg-gray-700 text-gray-900 dark:text-gray-100 font-mono text-sm">
-                </div>
-                <div id="vaultUnlockError" class="hidden text-xs text-red-600 dark:text-red-400"></div>
+                <form id="vaultUnlockForm" autocomplete="on" onsubmit="event.preventDefault(); submitVaultUnlock();">
+                    <input type="text" name="username" value="Expire.vip vault" autocomplete="username" tabindex="-1" aria-hidden="true" style="position:absolute;left:-9999px;width:1px;height:1px;opacity:0;">
+                    <div id="vaultUnlockPassSection">
+                        <label class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">Passphrase</label>
+                        <input type="password" id="vaultUnlockPass" autocomplete="current-password" class="w-full h-11 px-4 border border-gray-300 dark:border-gray-600 rounded-xl bg-white dark:bg-gray-700 text-gray-900 dark:text-gray-100">
+                    </div>
+                    <div id="vaultUnlockRecSection" class="hidden">
+                        <label class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">Recovery key</label>
+                        <input type="text" id="vaultUnlockRec" autocomplete="off" placeholder="XXXXX-XXXXX-XXXXX-XXXXX-XXXXX-XXXXX-XXXXX-XXXXX" class="w-full h-11 px-4 border border-gray-300 dark:border-gray-600 rounded-xl bg-white dark:bg-gray-700 text-gray-900 dark:text-gray-100 font-mono text-sm">
+                    </div>
+                    <div id="vaultUnlockError" class="hidden text-xs text-red-600 dark:text-red-400"></div>
+                </form>
             </div>
             <div class="p-5 pt-0 flex flex-col gap-2">
                 <div class="flex justify-end gap-2">
@@ -5831,10 +5847,14 @@ async function callGoogleAPI(url, options = {}, retry = true) {
             return '📎';
         }
 
-        function previewAttachment(idx) {
+        async function previewAttachment(idx) {
             const att = formAttachments[idx];
             if (!att) return;
-            openPreview(att.name, att.driveFileId, att.mimeType, editingItemId, idx);
+            // Route through previewFileById so encrypted attachments are
+            // decrypted in memory before being handed to the preview modal.
+            // For non-encrypted attachments this is equivalent to the old
+            // direct call to openPreview().
+            await previewFileById(att.driveFileId, att.name, att.mimeType, editingItemId, idx);
         }
 
         function confirmLargeAttachmentFiles(files) {
@@ -5871,7 +5891,8 @@ async function callGoogleAPI(url, options = {}, retry = true) {
 
         // Upload several files in parallel but cap concurrency to avoid overwhelming mobile devices.
         // Results stay in selection order so any failed upload can be reported clearly.
-        async function uploadAttachmentFiles(files, onProgress = null) {
+        async function uploadAttachmentFiles(files, onProgress = null, options = {}) {
+            const shouldEncrypt = options.encrypt === true;
             const results = new Array(files.length);
             let nextIndex = 0;
             let completed = 0;
@@ -5881,8 +5902,20 @@ async function callGoogleAPI(url, options = {}, retry = true) {
                     if (index >= files.length) return;
                     const file = files[index];
                     try {
-                        const fileId = await uploadFileToAppData(file, file.name);
-                        results[index] = { file, fileId, error: null };
+                        let fileId;
+                        if (shouldEncrypt) {
+                            // Read the plaintext bytes, encrypt, and upload the
+                            // ciphertext as application/octet-stream. The
+                            // original MIME is preserved on the attachment so
+                            // previews can still render the decrypted content.
+                            const plainBytes = new Uint8Array(await file.arrayBuffer());
+                            const encBytes = await CryptoVault.encryptBytes(plainBytes);
+                            const encBlob = new Blob([encBytes], { type: 'application/octet-stream' });
+                            fileId = await uploadFileToAppData(encBlob, file.name);
+                        } else {
+                            fileId = await uploadFileToAppData(file, file.name);
+                        }
+                        results[index] = { file, fileId, error: null, encrypted: shouldEncrypt };
                     } catch (error) {
                         results[index] = { file, fileId: null, error };
                     }
@@ -6227,10 +6260,21 @@ async function callGoogleAPI(url, options = {}, retry = true) {
                     historyBefore = historySnapshot(currentItem);
                 }
 
+                // Should new uploads be encrypted? Requires the vault to be
+                // set up and unlocked; if not, we prompt here before uploading.
+                const encryptUploadsCheckbox = document.getElementById('itemEncryptUploads');
+                const shouldEncrypt = encryptUploadsCheckbox?.checked === true && !isTestMode;
+                if (shouldEncrypt) {
+                    if (!(await requireVault())) {
+                        toastInfo('Skipped encrypted upload because the vault was not unlocked.');
+                        return;
+                    }
+                }
+
                 await withLoading(`Uploading ${files.length} file${files.length === 1 ? '' : 's'}...`, async () => {
                     uploadResults = await uploadAttachmentFiles(files, (completed, total) => {
                         showLoading(`Uploading files (${completed}/${total})...`);
-                    });
+                    }, { encrypt: shouldEncrypt });
                 });
 
                 const successfulUploads = uploadResults.filter(result => result && result.fileId);
@@ -6243,10 +6287,13 @@ async function callGoogleAPI(url, options = {}, retry = true) {
 
                 const addedDate = getTodayDateString();
                 successfulUploads.forEach(result => {
+                    const wasEncrypted = result.encrypted === true;
                     formAttachments.push({
                         driveFileId: result.fileId,
                         name: result.file.name,
-                        mimeType: result.file.type || 'application/octet-stream',
+                        mimeType: wasEncrypted ? 'application/octet-stream' : (result.file.type || 'application/octet-stream'),
+                        originalMimeType: wasEncrypted ? (result.file.type || 'application/octet-stream') : undefined,
+                        encrypted: wasEncrypted,
                         addedDate
                     });
                 });
@@ -6643,6 +6690,22 @@ async function callGoogleAPI(url, options = {}, retry = true) {
                 appData.settings.encryption = settings;
                 if (!isTestMode) { try { await syncToCloud(); } catch (_) {} }
                 pendingRecoveryKey = recoveryKey;
+                // Explicitly ask Chrome (or any Credential Management API
+                // compatible browser) to save this passphrase as a
+                // password credential. When this succeeds, subsequent visits
+                // to expire.vip will see an autofill suggestion on the
+                // unlock field, paired with the hidden "Expire.vip vault"
+                // username — never with the search box.
+                try {
+                    if (typeof PasswordCredential !== 'undefined' && navigator.credentials && navigator.credentials.store) {
+                        const cred = new PasswordCredential({
+                            id: 'Expire.vip vault',
+                            name: 'Expire.vip vault',
+                            password: pass
+                        });
+                        await navigator.credentials.store(cred);
+                    }
+                } catch (_) { /* Silent — some browsers block this. */ }
                 document.getElementById('vaultSetupRecoveryKey').textContent = recoveryKey;
                 document.getElementById('vaultSetupStep1').classList.add('hidden');
                 document.getElementById('vaultSetupStep2').classList.remove('hidden');
@@ -7245,6 +7308,7 @@ async function callGoogleAPI(url, options = {}, retry = true) {
             // Reset attachments
             formAttachments = [];
             renderAttachments();
+            restoreEncryptOnUpload();
             // Reset dirty state
             setTimeout(() => { captureInitialFormState(); }, 50);
             document.getElementById('itemModal').classList.remove('hidden');
@@ -7332,6 +7396,7 @@ async function callGoogleAPI(url, options = {}, retry = true) {
             // Attachments
             formAttachments = item.attachments ? [...item.attachments] : [];
             renderAttachments();
+            restoreEncryptOnUpload();
             setTimeout(() => { captureInitialFormState(); }, 50);
             document.getElementById('itemModal').classList.remove('hidden');
             lockItemModalScroll();
@@ -9304,6 +9369,23 @@ async function callGoogleAPI(url, options = {}, retry = true) {
             pinnedSearches = [];
             persistSearchPins();
             renderAll();
+        }
+
+        function persistEncryptOnUpload() {
+            const cb = document.getElementById('itemEncryptUploads');
+            if (!cb) return;
+            try {
+                if (cb.checked) localStorage.setItem('expire_encryptOnUpload', 'true');
+                else localStorage.removeItem('expire_encryptOnUpload');
+            } catch (_) {}
+        }
+
+        function restoreEncryptOnUpload() {
+            const cb = document.getElementById('itemEncryptUploads');
+            if (!cb) return;
+            try {
+                cb.checked = localStorage.getItem('expire_encryptOnUpload') === 'true';
+            } catch (_) { cb.checked = false; }
         }
 
         function persistSearchPins() {
