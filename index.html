@@ -26,6 +26,7 @@
     
     <link rel="icon" type="image/png" href="/favicon.png">
 
+    <script src="crypto-vault.js"></script>
     <script src="version-check.js" defer></script>
     
     <!-- Structured data for AI crawlers & rich results -->
@@ -1622,6 +1623,11 @@
 </div>
             <!-- DASHBOARD APP (Hidden initially, shown after login / test) -->
             <div id="appScreen" class="hidden-auth">
+                <div id="vaultBanner" class="hidden mb-3 p-2.5 rounded-xl border bg-indigo-50 dark:bg-indigo-950/40 border-indigo-200 dark:border-indigo-800 text-xs text-indigo-800 dark:text-indigo-200 flex items-center gap-2">
+                    <i class="fas fa-lock"></i>
+                    <span class="flex-1">Vault is locked — encrypted content is hidden.</span>
+                    <button type="button" onclick="vaultBannerUnlock()" class="px-2.5 py-1 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white text-[11px] font-semibold">Unlock</button>
+                </div>
                 <!-- Search -->
                 <div class="search-controls-row relative mb-3">
                     <div class="search-input-wrap">
@@ -1847,9 +1853,13 @@
                     </div>
                 </div>
                 <div>
-                    <div class="flex justify-between items-center mb-1">
+                    <div class="flex justify-between items-center mb-1 gap-2 flex-wrap">
                         <label for="itemNotes" class="block text-sm font-medium text-gray-700 dark:text-gray-300">Notes (optional)</label>
-                        <span id="notesCharCount" class="text-xs text-gray-400 dark:text-gray-500">0/4000</span>
+                        <div class="flex items-center gap-2">
+                            <span id="notesEncryptionStatus" class="text-xs font-semibold"></span>
+                            <span id="notesCharCount" class="text-xs text-gray-400 dark:text-gray-500">0/4000</span>
+                            <button type="button" id="notesEncryptionBtn" onclick="toggleNoteEncryptionUI()" class="text-xs px-2 py-1 rounded-lg border border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-700 text-gray-700 dark:text-gray-300 hover:bg-gray-50 dark:hover:bg-gray-600 font-medium">🔒 Encrypt on save</button>
+                        </div>
                     </div>
                     <textarea id="itemNotes" rows="6" maxlength="4000" placeholder="e.g., Policy number, renewal link, memo..." class="w-full max-w-full block px-4 py-2.5 border border-gray-300 dark:border-gray-600 rounded-xl bg-white dark:bg-gray-700 text-gray-900 dark:text-gray-100 placeholder-gray-400 dark:placeholder-gray-500 focus:ring-2 focus:ring-indigo-500 outline-none box-border text-sm resize-both"></textarea>
                     <label class="mt-2 inline-flex items-center gap-2 cursor-pointer text-xs font-medium text-gray-600 dark:text-gray-400 select-none">
@@ -2274,6 +2284,31 @@
                         </div>
                     </div>
                 </div>
+
+                <!-- Encryption Section -->
+                <div class="border-t border-gray-100 dark:border-gray-700/60 pt-4">
+                    <div class="flex items-center justify-between mb-2">
+                        <label class="block text-sm font-medium text-gray-700 dark:text-gray-300">Encryption</label>
+                        <span id="vaultSettingsStatus" class="text-xs font-semibold text-gray-400 dark:text-gray-500">Not set up</span>
+                    </div>
+                    <div id="vaultSettingsNotSetup" class="space-y-2">
+                        <p class="text-xs text-gray-500 dark:text-gray-400">Encrypt sensitive notes and attachments. Auto-locks after 15 minutes of inactivity.</p>
+                        <button type="button" onclick="vaultSettingsSetup()" class="w-full px-3 py-2 bg-indigo-600 hover:bg-indigo-700 text-white rounded-xl text-sm font-medium">Set up encryption</button>
+                    </div>
+                    <div id="vaultSettingsLocked" class="hidden space-y-2">
+                        <p class="text-xs text-gray-500 dark:text-gray-400">Vault is locked. Encrypted content is hidden until you unlock it.</p>
+                        <div class="flex gap-2">
+                            <button type="button" onclick="vaultSettingsUnlock()" class="flex-1 px-3 py-2 bg-indigo-600 hover:bg-indigo-700 text-white rounded-xl text-sm font-medium">Unlock</button>
+                        </div>
+                    </div>
+                    <div id="vaultSettingsUnlocked" class="hidden space-y-2">
+                        <p class="text-xs text-gray-500 dark:text-gray-400">Vault is unlocked. Auto-locks after 15 minutes of inactivity.</p>
+                        <div class="flex gap-2">
+                            <button type="button" onclick="vaultSettingsLock()" class="flex-1 px-3 py-2 border border-gray-300 dark:border-gray-600 rounded-xl text-sm font-medium">Lock now</button>
+                            <button type="button" onclick="vaultSettingsChangePass()" class="flex-1 px-3 py-2 bg-indigo-600 hover:bg-indigo-700 text-white rounded-xl text-sm font-medium">Change passphrase</button>
+                        </div>
+                    </div>
+                </div>
             </div>
 
             <!-- Modal Footer -->
@@ -2376,6 +2411,73 @@
         </div>
     </nav>
 
+    <!-- Vault setup modal -->
+    <div id="vaultSetupModal" class="fixed inset-0 bg-black/60 flex items-center justify-center z-[10200] hidden backdrop-blur-sm p-4">
+        <div class="bg-white dark:bg-gray-800 rounded-2xl shadow-xl w-full max-w-md max-h-[92vh] flex flex-col overflow-hidden">
+            <div class="p-5 border-b border-gray-100 dark:border-gray-700 flex items-center justify-between gap-3 flex-shrink-0">
+                <h3 id="vaultSetupTitle" class="text-lg font-semibold text-gray-900 dark:text-gray-100">🔒 Set up encryption</h3>
+                <button type="button" onclick="cancelVaultSetup()" class="text-gray-400 hover:text-gray-600 dark:hover:text-gray-300 p-1.5 rounded-lg" title="Close">✕</button>
+            </div>
+            <div id="vaultSetupStep1" class="p-5 space-y-3 overflow-y-auto">
+                <p class="text-sm text-gray-600 dark:text-gray-300">Create a passphrase to encrypt notes and attachments. You'll be asked for it after 15 minutes of inactivity.</p>
+                <div class="p-3 bg-amber-50 dark:bg-amber-950/40 rounded-xl border border-amber-200 dark:border-amber-800 text-xs text-amber-800 dark:text-amber-200">
+                    <strong>⚠️ Important:</strong> Item <strong>names, categories, tags, and amounts are NOT encrypted</strong>. Don't put secrets there. If you forget your passphrase and lose your recovery key, the encrypted data cannot be recovered by anyone — not by you, not by Google, not by this app.
+                </div>
+                <div>
+                    <label class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">Passphrase (min 8 characters)</label>
+                    <input type="password" id="vaultSetupPassphrase" autocomplete="new-password" class="w-full h-11 px-4 border border-gray-300 dark:border-gray-600 rounded-xl bg-white dark:bg-gray-700 text-gray-900 dark:text-gray-100">
+                </div>
+                <div>
+                    <label class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">Confirm passphrase</label>
+                    <input type="password" id="vaultSetupConfirm" autocomplete="new-password" class="w-full h-11 px-4 border border-gray-300 dark:border-gray-600 rounded-xl bg-white dark:bg-gray-700 text-gray-900 dark:text-gray-100">
+                </div>
+                <div id="vaultSetupError" class="hidden text-xs text-red-600 dark:text-red-400"></div>
+            </div>
+            <div id="vaultSetupStep2" class="hidden p-5 space-y-3 overflow-y-auto">
+                <div class="flex items-center gap-2 text-green-600 dark:text-green-400"><i class="fas fa-check-circle"></i><span class="text-sm font-semibold">Vault created. Save your recovery key.</span></div>
+                <p class="text-sm text-gray-600 dark:text-gray-300">This is the <strong>only way</strong> to regain access if you forget your passphrase. It will not be shown again.</p>
+                <div id="vaultSetupRecoveryKey" class="p-3 bg-gray-100 dark:bg-gray-900 rounded-xl font-mono text-sm text-center break-all select-all"></div>
+                <button type="button" onclick="copyRecoveryKey()" class="w-full px-4 py-2 border border-gray-300 dark:border-gray-600 rounded-xl text-sm font-medium"><i class="fas fa-copy mr-1"></i>Copy recovery key</button>
+                <label class="flex items-start gap-2 cursor-pointer text-sm text-gray-600 dark:text-gray-300">
+                    <input type="checkbox" id="vaultSetupConfirmSaved" class="mt-0.5"><span>I have saved my recovery key somewhere safe.</span>
+                </label>
+            </div>
+            <div class="p-4 sm:p-5 border-t border-gray-100 dark:border-gray-700 flex justify-end gap-2 flex-shrink-0">
+                <button type="button" id="vaultSetupCancelBtn" onclick="cancelVaultSetup()" class="px-4 py-2 border border-gray-300 dark:border-gray-600 rounded-xl text-gray-700 dark:text-gray-300 font-medium">Cancel</button>
+                <button type="button" id="vaultSetupNextBtn" onclick="submitVaultSetupStep1()" class="px-5 py-2 bg-indigo-600 text-white rounded-xl font-medium">Create vault</button>
+                <button type="button" id="vaultSetupDoneBtn" onclick="submitVaultSetupStep2()" class="hidden px-5 py-2 bg-indigo-600 text-white rounded-xl font-medium">Done</button>
+            </div>
+        </div>
+    </div>
+
+    <!-- Vault unlock modal -->
+    <div id="vaultUnlockModal" class="fixed inset-0 bg-black/60 flex items-center justify-center z-[10200] hidden backdrop-blur-sm p-4">
+        <div class="bg-white dark:bg-gray-800 rounded-2xl shadow-xl w-full max-w-sm">
+            <div class="p-5 border-b border-gray-100 dark:border-gray-700 flex items-center gap-2">
+                <i class="fas fa-lock text-indigo-500"></i>
+                <h3 class="text-lg font-semibold text-gray-900 dark:text-gray-100">Unlock vault</h3>
+            </div>
+            <div class="p-5 space-y-3">
+                <div id="vaultUnlockPassSection">
+                    <label class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">Passphrase</label>
+                    <input type="password" id="vaultUnlockPass" autocomplete="current-password" class="w-full h-11 px-4 border border-gray-300 dark:border-gray-600 rounded-xl bg-white dark:bg-gray-700 text-gray-900 dark:text-gray-100">
+                </div>
+                <div id="vaultUnlockRecSection" class="hidden">
+                    <label class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">Recovery key</label>
+                    <input type="text" id="vaultUnlockRec" autocomplete="off" placeholder="XXXXX-XXXXX-XXXXX-XXXXX-XXXXX-XXXXX-XXXXX-XXXXX" class="w-full h-11 px-4 border border-gray-300 dark:border-gray-600 rounded-xl bg-white dark:bg-gray-700 text-gray-900 dark:text-gray-100 font-mono text-sm">
+                </div>
+                <div id="vaultUnlockError" class="hidden text-xs text-red-600 dark:text-red-400"></div>
+            </div>
+            <div class="p-5 pt-0 flex flex-col gap-2">
+                <div class="flex justify-end gap-2">
+                    <button type="button" onclick="cancelVaultUnlock()" class="px-4 py-2 border border-gray-300 dark:border-gray-600 rounded-xl text-gray-700 dark:text-gray-300 font-medium">Cancel</button>
+                    <button type="button" id="vaultUnlockBtn" onclick="submitVaultUnlock()" class="px-5 py-2 bg-indigo-600 text-white rounded-xl font-medium">Unlock</button>
+                </div>
+                <button type="button" id="vaultUnlockModeBtn" onclick="toggleVaultUnlockMode()" class="text-xs text-indigo-600 dark:text-indigo-400 hover:underline self-center">Use recovery key instead</button>
+            </div>
+        </div>
+    </div>
+
     <div id="loadingOverlay"
          class="fixed inset-0 bg-black/60 backdrop-blur-sm hidden z-[20000] flex items-center justify-center">
     
@@ -2421,6 +2523,13 @@
         let formReminders = [];
         let formTags = [];
         let formAmounts = [];
+        let formNotesEncrypted = false;
+        let formNotesRevealed = true;
+        const revealedNotesContent = new Map();
+        let vaultSetupResolver = null;
+        let vaultUnlockResolver = null;
+        let vaultUnlockUseRecovery = false;
+        let pendingRecoveryKey = null;
         let activeTag = null;
         let pinnedSearches = [];  // Committed queries; [] means single-search mode (default)
         let isLoading = false;
@@ -3493,6 +3602,10 @@ async function callGoogleAPI(url, options = {}, retry = true) {
                 if (item.calendarName === undefined) item.calendarName = '';
                 if (!Array.isArray(item.amounts)) item.amounts = [];
                 if (item.lifetimeIgnoreEnd === undefined) item.lifetimeIgnoreEnd = false;
+                if (item.notesEncrypted === undefined) item.notesEncrypted = false;
+                if (Array.isArray(item.attachments)) {
+                    item.attachments = item.attachments.map(a => ({ ...a, encrypted: a.encrypted === true }));
+                }
                 // Ensure attachments array exists
                 if (item.attachments === undefined) item.attachments = [];
                 // Linked attachments point to an existing physical Drive file; they are not duplicates.
@@ -3671,7 +3784,7 @@ async function callGoogleAPI(url, options = {}, retry = true) {
                 durationMinutes: Number(item.durationMinutes) || 30,
                 reminders,
                 tags: canonicalizeHistoryArray(item.tags || [], (a, b) => String(a).localeCompare(String(b), undefined, { sensitivity: 'base' })),
-                notes: item.notes || '',
+                notes: item.notesEncrypted ? '🔒 (encrypted)' : (item.notes || ''),
                 done: !!item.done,
                 archived: !!item.archived,
                 pinned: !!item.pinned,
@@ -5657,10 +5770,14 @@ async function callGoogleAPI(url, options = {}, retry = true) {
                     <div class="attachment-item">
                         <span class="file-icon">${icon}</span>
                         ${att.linked ? '<span class="text-[10px] text-indigo-500 dark:text-indigo-300" title="Linked shared file"><i class="fas fa-link"></i></span>' : ''}
+                        ${att.encrypted ? '<span class="text-[10px] text-indigo-500 dark:text-indigo-300" title="Encrypted"><i class="fas fa-lock"></i></span>' : ''}
                         <span class="file-name" onclick="previewAttachment(${idx})" title="Click to preview">${escapeHtml(att.name)}</span>
                         <div class="file-actions">
                             <button class="preview-attachment" onclick="previewAttachment(${idx})" title="Preview">
                                 <i class="fas fa-eye"></i>
+                            </button>
+                            <button class="${att.encrypted ? 'text-indigo-500' : 'text-gray-400'}" onclick="toggleAttachmentEncryption(${idx})" title="${att.encrypted ? 'Decrypt this file' : 'Encrypt this file'}" aria-label="${att.encrypted ? 'Decrypt' : 'Encrypt'}">
+                                <i class="fas ${att.encrypted ? 'fa-lock' : 'fa-lock-open'}"></i>
                             </button>
                             ${(() => { const currentItem = getCurrentEditableItem(); const featured = currentItem && isAttachmentFeatured(currentItem, att.driveFileId); const entry = featured ? (currentItem.previewAttachments || []).find(p => p.attachmentId === att.driveFileId) : null; return `<div class="attachment-feature-actions"><button class="${featured ? 'featured-active' : ''}" onclick="${currentItem ? `setAttachmentFeatured('${currentItem.id}','${att.driveFileId}',${featured ? 'false' : 'true'})` : 'return false'}" title="${featured ? 'Remove featured preview' : 'Add featured preview'}"><i class="fas fa-star"></i></button>${featured ? `<button class="${entry && entry.cover ? 'cover-active' : ''}" onclick="setAttachmentCover('${currentItem.id}','${att.driveFileId}')" title="Set as cover"><i class="fas fa-crown"></i></button>` : ''}</div>`; })()}
                             <button class="download-attachment" onclick="downloadAttachment(${idx})" title="Download">
@@ -6415,6 +6532,7 @@ async function callGoogleAPI(url, options = {}, retry = true) {
                     return sel.options[sel.selectedIndex]?.textContent || '';
                 })(),
                 amounts: formAmounts.map(a => ({ ...a })),
+                notesEncrypted: formNotesEncrypted,
                 lifetimeIgnoreEnd: document.getElementById('itemLifetimeIgnoreEnd')?.checked === true
             };
 
@@ -6433,6 +6551,304 @@ async function callGoogleAPI(url, options = {}, retry = true) {
             document.getElementById('saveItemButton').textContent = 'Save';
             toastInfo('Draft item created. Add more details and click Save.');
             return true;
+        }
+
+        // ---------- VAULT UI ----------
+        function vaultState() {
+            if (typeof CryptoVault === 'undefined') return 'unavailable';
+            if (!CryptoVault.isInitialized()) return 'not-setup';
+            return CryptoVault.isUnlocked() ? 'unlocked' : 'locked';
+        }
+
+        async function requireVault() {
+            if (typeof CryptoVault === 'undefined') {
+                toastError('Encryption is not available in this browser.');
+                return false;
+            }
+            if (!CryptoVault.isInitialized()) {
+                const ok = await showVaultSetup();
+                return ok && CryptoVault.isUnlocked();
+            }
+            if (CryptoVault.isUnlocked()) return true;
+            return await showVaultUnlock();
+        }
+
+        function renderVaultBanner() {
+            const banner = document.getElementById('vaultBanner');
+            if (!banner) return;
+            const state = vaultState();
+            banner.classList.toggle('hidden', state !== 'locked');
+        }
+
+        function vaultBannerUnlock() { showVaultUnlock(); }
+
+        function showVaultSetup() {
+            return new Promise(resolve => {
+                if (vaultState() !== 'not-setup') { resolve(false); return; }
+                vaultSetupResolver = resolve;
+                document.getElementById('vaultSetupStep1').classList.remove('hidden');
+                document.getElementById('vaultSetupStep2').classList.add('hidden');
+                document.getElementById('vaultSetupNextBtn').classList.remove('hidden');
+                document.getElementById('vaultSetupDoneBtn').classList.add('hidden');
+                document.getElementById('vaultSetupError').classList.add('hidden');
+                document.getElementById('vaultSetupPassphrase').value = '';
+                document.getElementById('vaultSetupConfirm').value = '';
+                document.getElementById('vaultSetupConfirmSaved').checked = false;
+                document.getElementById('vaultSetupModal').classList.remove('hidden');
+                setTimeout(() => document.getElementById('vaultSetupPassphrase')?.focus(), 50);
+            });
+        }
+
+        async function submitVaultSetupStep1() {
+            const pass = document.getElementById('vaultSetupPassphrase').value;
+            const confirm = document.getElementById('vaultSetupConfirm').value;
+            const err = document.getElementById('vaultSetupError');
+            const btn = document.getElementById('vaultSetupNextBtn');
+            if (pass.length < 8) { err.textContent = 'Passphrase must be at least 8 characters.'; err.classList.remove('hidden'); return; }
+            if (pass !== confirm) { err.textContent = 'Passphrases do not match.'; err.classList.remove('hidden'); return; }
+            err.classList.add('hidden');
+            btn.disabled = true; btn.textContent = 'Creating…';
+            try {
+                const { settings, recoveryKey } = await CryptoVault.setup(pass);
+                appData.settings = appData.settings || {};
+                appData.settings.encryption = settings;
+                if (!isTestMode) { try { await syncToCloud(); } catch (_) {} }
+                pendingRecoveryKey = recoveryKey;
+                document.getElementById('vaultSetupRecoveryKey').textContent = recoveryKey;
+                document.getElementById('vaultSetupStep1').classList.add('hidden');
+                document.getElementById('vaultSetupStep2').classList.remove('hidden');
+                document.getElementById('vaultSetupNextBtn').classList.add('hidden');
+                document.getElementById('vaultSetupDoneBtn').classList.remove('hidden');
+            } catch (e) {
+                err.textContent = e.message; err.classList.remove('hidden');
+            } finally {
+                btn.disabled = false; btn.textContent = 'Create vault';
+            }
+        }
+
+        function submitVaultSetupStep2() {
+            if (!document.getElementById('vaultSetupConfirmSaved').checked) {
+                toastWarning('Please confirm you saved the recovery key.'); return;
+            }
+            document.getElementById('vaultSetupModal').classList.add('hidden');
+            const r = vaultSetupResolver; vaultSetupResolver = null; pendingRecoveryKey = null;
+            if (r) r(true);
+            renderAll();
+        }
+
+        function cancelVaultSetup() {
+            document.getElementById('vaultSetupModal').classList.add('hidden');
+            const r = vaultSetupResolver; vaultSetupResolver = null; pendingRecoveryKey = null;
+            if (r) r(false);
+        }
+
+        function copyRecoveryKey() {
+            if (!pendingRecoveryKey) return;
+            navigator.clipboard?.writeText(pendingRecoveryKey).then(() => toastSuccess('Recovery key copied.')).catch(() => {});
+        }
+
+        function showVaultUnlock() {
+            return new Promise(resolve => {
+                if (vaultState() === 'unlocked') { resolve(true); return; }
+                if (vaultState() !== 'locked') { resolve(false); return; }
+                vaultUnlockResolver = resolve;
+                vaultUnlockUseRecovery = false;
+                document.getElementById('vaultUnlockPassSection').classList.remove('hidden');
+                document.getElementById('vaultUnlockRecSection').classList.add('hidden');
+                document.getElementById('vaultUnlockPass').value = '';
+                document.getElementById('vaultUnlockRec').value = '';
+                document.getElementById('vaultUnlockError').classList.add('hidden');
+                document.getElementById('vaultUnlockModeBtn').textContent = 'Use recovery key instead';
+                document.getElementById('vaultUnlockModal').classList.remove('hidden');
+                setTimeout(() => document.getElementById('vaultUnlockPass')?.focus(), 50);
+            });
+        }
+
+        function toggleVaultUnlockMode() {
+            vaultUnlockUseRecovery = !vaultUnlockUseRecovery;
+            document.getElementById('vaultUnlockPassSection').classList.toggle('hidden', vaultUnlockUseRecovery);
+            document.getElementById('vaultUnlockRecSection').classList.toggle('hidden', !vaultUnlockUseRecovery);
+            document.getElementById('vaultUnlockModeBtn').textContent = vaultUnlockUseRecovery ? 'Use passphrase instead' : 'Use recovery key instead';
+            document.getElementById('vaultUnlockError').classList.add('hidden');
+            const el = document.getElementById(vaultUnlockUseRecovery ? 'vaultUnlockRec' : 'vaultUnlockPass');
+            el?.focus();
+        }
+
+        async function submitVaultUnlock() {
+            const err = document.getElementById('vaultUnlockError');
+            const btn = document.getElementById('vaultUnlockBtn');
+            btn.disabled = true; btn.textContent = 'Unlocking…';
+            err.classList.add('hidden');
+            try {
+                if (vaultUnlockUseRecovery) {
+                    await CryptoVault.unlockWithRecovery(document.getElementById('vaultUnlockRec').value);
+                } else {
+                    await CryptoVault.unlock(document.getElementById('vaultUnlockPass').value);
+                }
+                document.getElementById('vaultUnlockModal').classList.add('hidden');
+                const r = vaultUnlockResolver; vaultUnlockResolver = null;
+                if (r) r(true);
+                renderAll();
+                toastSuccess('Vault unlocked.');
+            } catch (e) {
+                err.textContent = e.message; err.classList.remove('hidden');
+            } finally {
+                btn.disabled = false; btn.textContent = 'Unlock';
+            }
+        }
+
+        function cancelVaultUnlock() {
+            document.getElementById('vaultUnlockModal').classList.add('hidden');
+            const r = vaultUnlockResolver; vaultUnlockResolver = null;
+            if (r) r(false);
+        }
+
+        // ---- Notes UI ----
+        function renderNotesEncryptionUI() {
+            const btn = document.getElementById('notesEncryptionBtn');
+            const status = document.getElementById('notesEncryptionStatus');
+            const ta = document.getElementById('itemNotes');
+            if (!btn || !status || !ta) return;
+            if (!formNotesEncrypted) {
+                status.textContent = '';
+                btn.textContent = '🔒 Encrypt on save';
+                ta.readOnly = false;
+            } else if (!formNotesRevealed) {
+                status.textContent = '🔒 Encrypted';
+                status.className = 'text-xs font-semibold text-indigo-600 dark:text-indigo-400';
+                btn.textContent = '🔓 Reveal to edit';
+                ta.readOnly = true;
+                ta.value = '';
+                ta.placeholder = 'Encrypted. Click "Reveal to edit".';
+            } else {
+                status.textContent = '🔒 Encrypted (revealed)';
+                status.className = 'text-xs font-semibold text-indigo-600 dark:text-indigo-400';
+                btn.textContent = '🔓 Store as plaintext';
+                ta.readOnly = false;
+            }
+        }
+
+        async function toggleNoteEncryptionUI() {
+            if (!formNotesEncrypted) {
+                formNotesEncrypted = true;
+                formNotesRevealed = true;
+                renderNotesEncryptionUI();
+            } else if (!formNotesRevealed) {
+                if (!(await requireVault())) return;
+                const item = editingItemId ? appData.items.find(i => i.id === editingItemId) : null;
+                if (!item || !item.notesEncrypted) return;
+                try {
+                    const plain = await CryptoVault.decryptString(item.notes);
+                    formNotesRevealed = true;
+                    document.getElementById('itemNotes').value = plain;
+                    renderNotesEncryptionUI();
+                    updateNotesCharCount();
+                } catch (e) { toastError('Could not decrypt: ' + e.message); }
+            } else {
+                if (!confirm('This will store the note unencrypted on Google Drive. Continue?')) return;
+                formNotesEncrypted = false;
+                renderNotesEncryptionUI();
+            }
+        }
+
+        async function revealNoteInCard(itemId) {
+            if (!(await requireVault())) return;
+            const item = appData.items.find(i => i.id === itemId);
+            if (!item || !item.notesEncrypted) return;
+            try {
+                const plain = await CryptoVault.decryptString(item.notes);
+                revealedNotesContent.set(itemId, plain);
+                renderItems();
+            } catch (e) { toastError('Could not decrypt: ' + e.message); }
+        }
+
+        function hideNoteInCard(itemId) {
+            revealedNotesContent.delete(itemId);
+            renderItems();
+        }
+
+        // ---- Attachment encryption ----
+        async function toggleAttachmentEncryption(idx) {
+            const att = formAttachments[idx];
+            if (!att) return;
+            if (!att.encrypted) {
+                if (!confirm('Encrypt this file? It will no longer be previewable without unlocking the vault.')) return;
+                if (!(await requireVault())) return;
+                try {
+                    await withLoading('Encrypting file...', async () => {
+                        const resp = await downloadFile(att.driveFileId);
+                        const plainBytes = new Uint8Array(await (await resp.blob()).arrayBuffer());
+                        const encBytes = await CryptoVault.encryptBytes(plainBytes);
+                        await updateFileContent(att.driveFileId, encBytes, 'application/octet-stream');
+                        att.originalMimeType = att.mimeType;
+                        att.mimeType = 'application/octet-stream';
+                        att.encrypted = true;
+                    });
+                    renderAttachments();
+                    if (editingItemId) {
+                        await withLoading('Saving...', async () => {
+                            const i = appData.items.findIndex(x => x.id === editingItemId);
+                            if (i !== -1) {
+                                appData.items[i].attachments = formAttachments.map(a => ({ ...a }));
+                                if (isTestMode) localStorage.setItem('expire_testData', JSON.stringify(appData));
+                                else await syncToCloud();
+                            }
+                        });
+                    }
+                    toastSuccess('File encrypted.');
+                } catch (e) { toastError('Encryption failed: ' + e.message); }
+            } else {
+                if (!confirm('Decrypt this file? The plaintext will be stored on Google Drive.')) return;
+                if (!(await requireVault())) return;
+                try {
+                    await withLoading('Decrypting file...', async () => {
+                        const resp = await downloadFile(att.driveFileId);
+                        const encBytes = new Uint8Array(await (await resp.blob()).arrayBuffer());
+                        const plainBytes = await CryptoVault.decryptBytes(encBytes);
+                        const restoredMime = att.originalMimeType || 'application/octet-stream';
+                        await updateFileContent(att.driveFileId, plainBytes, restoredMime);
+                        att.mimeType = restoredMime;
+                        att.encrypted = false;
+                    });
+                    renderAttachments();
+                    if (editingItemId) {
+                        await withLoading('Saving...', async () => {
+                            const i = appData.items.findIndex(x => x.id === editingItemId);
+                            if (i !== -1) {
+                                appData.items[i].attachments = formAttachments.map(a => ({ ...a }));
+                                if (isTestMode) localStorage.setItem('expire_testData', JSON.stringify(appData));
+                                else await syncToCloud();
+                            }
+                        });
+                    }
+                    toastSuccess('File decrypted.');
+                } catch (e) { toastError('Decryption failed: ' + e.message); }
+            }
+        }
+
+        // ---- Settings ----
+        function vaultSettingsSetup() { closeSettings(); showVaultSetup().then(() => renderAll()); }
+        function vaultSettingsUnlock() { closeSettings(); showVaultUnlock().then(() => renderAll()); }
+        function vaultSettingsLock() {
+            if (typeof CryptoVault !== 'undefined') CryptoVault.lock();
+            closeSettings(); renderAll();
+        }
+        async function vaultSettingsChangePass() {
+            if (!CryptoVault.isUnlocked()) { toastError('Unlock the vault first.'); return; }
+            const current = prompt('Current passphrase:');
+            if (!current) return;
+            const next = prompt('New passphrase (min 8 chars):');
+            if (!next || next.length < 8) { toastError('New passphrase must be at least 8 characters.'); return; }
+            try {
+                await withLoading('Updating passphrase...', async () => {
+                    const updated = await CryptoVault.changePassphrase(current, next);
+                    appData.settings = appData.settings || {};
+                    appData.settings.encryption = updated;
+                    if (!isTestMode) await syncToCloud();
+                });
+                closeSettings();
+                toastSuccess('Passphrase updated.');
+            } catch (e) { toastError('Could not update passphrase: ' + e.message); }
         }
 
         // ---------- ITEM FORM ----------
@@ -6519,6 +6935,7 @@ async function callGoogleAPI(url, options = {}, retry = true) {
                 skipCalendar: document.getElementById('itemSkipCalendar').checked,
                 calendarId: document.getElementById('itemCalendarSelect')?.value || '',
                 amounts: JSON.stringify(formAmounts),
+                notesEncrypted: formNotesEncrypted,
                 notes: document.getElementById('itemNotes').value,
                 tags: [...formTags],
                 reminders: JSON.stringify(formReminders),
@@ -6543,6 +6960,7 @@ async function callGoogleAPI(url, options = {}, retry = true) {
                 skipCalendar: document.getElementById('itemSkipCalendar').checked,
                 calendarId: document.getElementById('itemCalendarSelect')?.value || '',
                 amounts: JSON.stringify(formAmounts),
+                notesEncrypted: formNotesEncrypted,
                 notes: document.getElementById('itemNotes').value,
                 tags: [...formTags],
                 reminders: JSON.stringify(formReminders),
@@ -6629,6 +7047,9 @@ async function callGoogleAPI(url, options = {}, retry = true) {
             document.getElementById('remindersSection').classList.remove('hidden');
             document.getElementById('itemDate').value = getTodayDateString();
             document.getElementById('itemNotes').value = '';
+            formNotesEncrypted = false;
+            formNotesRevealed = true;
+            renderNotesEncryptionUI();
             updateNotesCharCount();
             // Reset time fields
             document.getElementById('itemHasTime').checked = false;
@@ -6710,7 +7131,10 @@ async function callGoogleAPI(url, options = {}, retry = true) {
             const timeSection = document.getElementById('timeSection');
             if (timeSection) timeSection.style.display = noExpiration ? 'none' : 'block';
             document.getElementById('itemDate').value = item.date || '';
-            document.getElementById('itemNotes').value = item.notes || '';
+            formNotesEncrypted = item.notesEncrypted === true;
+            formNotesRevealed = !formNotesEncrypted;
+            document.getElementById('itemNotes').value = formNotesEncrypted ? '' : (item.notes || '');
+            renderNotesEncryptionUI();
             updateNotesCharCount();
             // Time fields
             const hasTime = item.time && item.time.length > 0 && !noExpiration;
@@ -8246,7 +8670,23 @@ async function callGoogleAPI(url, options = {}, retry = true) {
             const name = document.getElementById('itemName').value.trim();
             const category = document.getElementById('itemCategory').value;
             const date = document.getElementById('itemDate').value;
-            const notes = document.getElementById('itemNotes').value.trim().slice(0, 4000);
+            let notes;
+            let notesEncryptedFlag = false;
+            const plainNotes = document.getElementById('itemNotes').value.trim().slice(0, 4000);
+            if (formNotesEncrypted && !formNotesRevealed) {
+                const existing = editingItemId ? appData.items.find(i => i.id === editingItemId) : null;
+                notes = existing?.notes || '';
+                notesEncryptedFlag = true;
+            } else if (formNotesEncrypted && formNotesRevealed) {
+                if (plainNotes === '') { notes = ''; notesEncryptedFlag = false; }
+                else {
+                    if (!(await requireVault())) return;
+                    try { notes = await CryptoVault.encryptString(plainNotes); notesEncryptedFlag = true; }
+                    catch (err) { toastError('Could not encrypt notes: ' + err.message); return; }
+                }
+            } else {
+                notes = plainNotes;
+            }
             const noExpiration = document.getElementById('itemNoDate').checked;
             const hasTime = document.getElementById('itemHasTime').checked;
             const time = hasTime ? document.getElementById('itemTime').value : '';
@@ -8356,6 +8796,7 @@ async function callGoogleAPI(url, options = {}, retry = true) {
                             time: hasTime ? time : '',
                             durationMinutes: hasTime ? durationMinutes : 30,
                             notes,
+                            notesEncrypted: notesEncryptedFlag,
                             tags: [...formTags],
                             reminders: formReminders,
                             eventId: newEventId || null,
@@ -8413,6 +8854,7 @@ async function callGoogleAPI(url, options = {}, retry = true) {
                             time: hasTime ? time : '',
                             durationMinutes: hasTime ? durationMinutes : 30,
                             notes,
+                            notesEncrypted: notesEncryptedFlag,
                             tags: [...formTags],
                             reminders: formReminders,
                             eventId: newEventId,
@@ -8608,7 +9050,7 @@ async function callGoogleAPI(url, options = {}, retry = true) {
             }).filter(Boolean).join(' ');
             const displayId = getDisplayItemId(item.id);
             return normalizeSearchText([
-                item.id || '', displayId, item.name || '', item.notes || '', itemCategory, ...itemTags, ...attachmentNames, amountsText
+                item.id || '', displayId, item.name || '', (item.notesEncrypted ? '' : (item.notes || '')), itemCategory, ...itemTags, ...attachmentNames, amountsText
             ].join(' '));
         }
 
@@ -9814,8 +10256,42 @@ async function callGoogleAPI(url, options = {}, retry = true) {
         }
 
         // Helper to preview from item card
-        function previewFileById(fileId, fileName, mimeType, itemId = null, attachmentIndex = null) {
-            openPreview(fileName, fileId, mimeType, itemId, attachmentIndex);
+        async function previewFileById(fileId, fileName, mimeType, itemId = null, attachmentIndex = null) {
+            let isEncrypted = false;
+            if (itemId) {
+                const item = appData.items.find(i => i.id === itemId);
+                const att = item?.attachments?.find(a => a.driveFileId === fileId);
+                if (att?.encrypted) isEncrypted = true;
+            }
+            if (isEncrypted) {
+                await downloadDecryptedAttachment(fileId, fileName, itemId);
+            } else {
+                openPreview(fileName, fileId, mimeType, itemId, attachmentIndex);
+            }
+        }
+
+        async function downloadDecryptedAttachment(fileId, fileName, itemId) {
+            if (!(await requireVault())) return;
+            try {
+                await withLoading('Decrypting file...', async () => {
+                    const response = await downloadFile(fileId);
+                    const encryptedBytes = new Uint8Array(await (await response.blob()).arrayBuffer());
+                    const plainBytes = await CryptoVault.decryptBytes(encryptedBytes);
+                    const item = appData.items.find(i => i.id === itemId);
+                    const att = item?.attachments?.find(a => a.driveFileId === fileId);
+                    const mime = att?.originalMimeType || 'application/octet-stream';
+                    const blob = new Blob([plainBytes], { type: mime });
+                    const url = URL.createObjectURL(blob);
+                    const a = document.createElement('a');
+                    a.href = url;
+                    a.download = fileName;
+                    a.click();
+                    URL.revokeObjectURL(url);
+                });
+                toastSuccess('File decrypted.');
+            } catch (err) {
+                toastError('Decryption failed: ' + err.message);
+            }
         }
 
         // Helper to download attachment from item card
@@ -10189,6 +10665,8 @@ async function callGoogleAPI(url, options = {}, retry = true) {
             updateFilterUI();
             updateSearchUI();
             updateViewModeUI();
+            renderVaultBanner();
+            renderNotesEncryptionUI();
             renderSearchPins();
             renderItems();
             updateSearchSuggestionsContent();
@@ -10209,6 +10687,9 @@ async function callGoogleAPI(url, options = {}, retry = true) {
             updateAccountEmailUI();
             restoreSearchQuery();
             restoreSearchPins();
+            if (typeof CryptoVault !== 'undefined' && appData?.settings?.encryption) {
+                CryptoVault.setSettings(appData.settings.encryption);
+            }
             updateArchivedToggleUI();
             updateFilterUI();
             updateViewModeUI();
@@ -10276,6 +10757,16 @@ async function callGoogleAPI(url, options = {}, retry = true) {
 
         // ---------- INIT ----------
         async function initAppData() {
+            if (typeof CryptoVault !== 'undefined') {
+                CryptoVault.onLock(() => {
+                    revealedNotesContent.clear();
+                    renderAll();
+                    if (typeof closePreview === 'function') {
+                        try { closePreview(); } catch (_) {}
+                    }
+                    toastInfo('🔒 Vault locked due to inactivity.');
+                });
+            }
             updateStatus("Syncing cloud data...");
             try { await withLoading("Loading data...", async () => {await loadFromCloud(); await loadHistoryFromCloud();}); updateStatus("✅ Cloud Synced"); showAppUI(); 
                 // Prime the calendar list cache so the "📅 <name>" badge on
