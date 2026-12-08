@@ -2314,6 +2314,7 @@
                     </div>
                     <div id="vaultSettingsUnlocked" class="hidden space-y-2">
                         <p class="text-xs text-gray-500 dark:text-gray-400">Vault is unlocked. Auto-locks after 15 minutes of inactivity.</p>
+                        <p id="vaultUnlockDetails" class="text-xs text-gray-600 dark:text-gray-300 font-medium"></p>
                         <div class="flex gap-2">
                             <button type="button" onclick="vaultSettingsLock()" class="flex-1 px-3 py-2 border border-gray-300 dark:border-gray-600 rounded-xl text-sm font-medium">Lock now</button>
                             <button type="button" onclick="vaultSettingsChangePass()" class="flex-1 px-3 py-2 bg-indigo-600 hover:bg-indigo-700 text-white rounded-xl text-sm font-medium">Change passphrase</button>
@@ -2547,6 +2548,7 @@
         let formNotesRevealed = true;
         const revealedNotesContent = new Map();
         let vaultSetupResolver = null;
+        let vaultSettingsTimer = null;
         let vaultUnlockResolver = null;
         let vaultUnlockUseRecovery = false;
         let pendingRecoveryKey = null;
@@ -3567,10 +3569,12 @@ async function callGoogleAPI(url, options = {}, retry = true) {
             renderCustomCategoriesList();
             renderSettingsTagsList();
             renderVaultSettingsUI();
+            startVaultSettingsTimer();
         }
         function closeSettings() {
             editingCustomCategoryIndex = null;
             editingTagIndex = null;
+            stopVaultSettingsTimer();
             document.getElementById('settingsModal').classList.add('hidden');
         }
         async function saveSettings() {
@@ -6642,6 +6646,35 @@ async function callGoogleAPI(url, options = {}, retry = true) {
             notSetup.classList.toggle('hidden', state !== 'not-setup');
             locked.classList.toggle('hidden', state !== 'locked');
             unlocked.classList.toggle('hidden', state !== 'unlocked');
+
+            const detailsEl = document.getElementById('vaultUnlockDetails');
+            if (detailsEl) {
+                if (state === 'unlocked'
+                    && typeof CryptoVault !== 'undefined'
+                    && typeof CryptoVault.getUnlockInfo === 'function') {
+                    const info = CryptoVault.getUnlockInfo();
+                    if (info && info.unlockedAt) {
+                        const unlockedAtStr = new Date(info.unlockedAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+                        const unlockedAgoMin = Math.floor(Math.max(0, info.now - info.unlockedAt) / 60000);
+                        const unlockAgoLabel = unlockedAgoMin === 0
+                            ? 'just now'
+                            : (unlockedAgoMin === 1 ? '1 min ago' : `${unlockedAgoMin} min ago`);
+                        const idleMs = Math.max(0, info.now - info.lastActivityAt);
+                        const remainingMs = Math.max(0, info.autoLockMs - idleMs);
+                        const remainingMin = Math.floor(remainingMs / 60000);
+                        const remainingSec = Math.floor((remainingMs % 60000) / 1000);
+                        let remainingLabel;
+                        if (remainingMs <= 0) remainingLabel = 'locking now…';
+                        else if (remainingMin >= 1) remainingLabel = `in ${remainingMin} min ${remainingSec}s`;
+                        else remainingLabel = `in ${remainingSec}s`;
+                        detailsEl.textContent = `Unlocked at ${unlockedAtStr} (${unlockAgoLabel}) · Auto-locks ${remainingLabel} unless you interact.`;
+                    } else {
+                        detailsEl.textContent = '';
+                    }
+                } else {
+                    detailsEl.textContent = '';
+                }
+            }
         }
 
         async function requireVault() {
@@ -6813,6 +6846,30 @@ async function callGoogleAPI(url, options = {}, retry = true) {
             document.getElementById('vaultUnlockModal').classList.add('hidden');
             const r = vaultUnlockResolver; vaultUnlockResolver = null;
             if (r) r(false);
+        }
+
+        function startVaultSettingsTimer() {
+            stopVaultSettingsTimer();
+            vaultSettingsTimer = setInterval(() => {
+                const modal = document.getElementById('settingsModal');
+                if (!modal || modal.classList.contains('hidden')) {
+                    stopVaultSettingsTimer();
+                    return;
+                }
+                if (vaultState() !== 'unlocked') {
+                    stopVaultSettingsTimer();
+                    renderVaultSettingsUI();
+                    return;
+                }
+                renderVaultSettingsUI();
+            }, 5000);
+        }
+
+        function stopVaultSettingsTimer() {
+            if (vaultSettingsTimer) {
+                clearInterval(vaultSettingsTimer);
+                vaultSettingsTimer = null;
+            }
         }
 
         // ---- Notes UI ----

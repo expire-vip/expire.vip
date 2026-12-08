@@ -37,6 +37,7 @@
     let dataKey = null;
     let settings = null;
     let lastActivityAt = 0;
+    let unlockedAt = 0;
     let lockCheckInterval = null;
     const onLockCallbacks = [];
     let listenersAttached = false;
@@ -133,6 +134,7 @@
                 createdAt: new Date().toISOString()
             };
             dataKey = await importRawKey(rawKey);
+            unlockedAt = Date.now();
             touchActivity();
             startLockChecker();
             attachListeners();
@@ -145,6 +147,7 @@
     function setSettings(s) {
         settings = s && typeof s === 'object' ? { ...s } : null;
         dataKey = null;
+        unlockedAt = 0;
     }
     function getSettings() { return settings ? { ...settings } : null; }
     function isInitialized() { return !!settings; }
@@ -157,6 +160,7 @@
         try { raw = await aesDecrypt(kek, base64ToBytes(settings.dataKeyEncrypted)); }
         catch (_) { throw new Error('Incorrect passphrase.'); }
         try { dataKey = await importRawKey(raw); } finally { raw.fill(0); }
+        unlockedAt = Date.now();
         touchActivity();
         startLockChecker();
         attachListeners();
@@ -170,6 +174,7 @@
         try { raw = await aesDecrypt(kek, base64ToBytes(settings.recoveryKeyEncrypted)); }
         catch (_) { throw new Error('Incorrect recovery key.'); }
         try { dataKey = await importRawKey(raw); } finally { raw.fill(0); }
+        unlockedAt = Date.now();
         touchActivity();
         startLockChecker();
         attachListeners();
@@ -179,6 +184,7 @@
     function lock() {
         const was = !!dataKey;
         dataKey = null;
+        unlockedAt = 0;
         if (was) onLockCallbacks.forEach(cb => { try { cb(); } catch (_) {} });
     }
 
@@ -238,11 +244,20 @@
 
     function onLock(cb) { if (typeof cb === 'function') onLockCallbacks.push(cb); }
 
+    function getUnlockInfo() {
+        return {
+            unlockedAt,
+            lastActivityAt,
+            autoLockMs: AUTO_LOCK_MS,
+            now: Date.now()
+        };
+    }
+
     global.CryptoVault = {
         VERSION, setup, setSettings, getSettings,
         isInitialized, isUnlocked, unlock, unlockWithRecovery, lock,
         changePassphrase,
         encryptString, decryptString, encryptBytes, decryptBytes,
-        onLock, touchActivity
+        onLock, touchActivity, getUnlockInfo
     };
 })(typeof window !== 'undefined' ? window : this);
