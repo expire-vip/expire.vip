@@ -5193,7 +5193,9 @@ async function callGoogleAPI(url, options = {}, retry = true) {
             if (nextIndex < 0 || nextIndex >= attachments.length) return;
             const att = attachments[nextIndex];
             previewData.attachmentIndex = nextIndex;
-            openPreview(att.name, att.driveFileId, att.mimeType, previewData.itemId, nextIndex);
+            // Route through previewFileById so encrypted attachments are
+            // decrypted in memory before being handed to the preview modal.
+            await previewFileById(att.driveFileId, att.name, att.mimeType, previewData.itemId, nextIndex);
         }
 
         function startPreviewRename() {
@@ -10314,15 +10316,20 @@ async function callGoogleAPI(url, options = {}, retry = true) {
                             ? `<span class="notes-text flex-1 min-w-0 note-preview-text">${escapeHtml(item.notes.slice(0,500))}…</span>`
                             : `<span class="notes-text flex-1 min-w-0 note-preview-text ${item.notes ? '' : 'text-gray-400 dark:text-gray-500 italic'}">${item.notes ? escapeHtml(item.notes) : 'No notes'}</span>`);
                 }
-                const noteToggle = item.notes && !isInlineNoteEditing && (item.showNotes === false || (item.notes.length > 500))
-                    ? `<button type="button" onclick="toggleItemNotes('${item.id}')" class="text-xs text-indigo-600 dark:text-indigo-400 hover:underline font-medium">${notesHidden ? 'Show notes' : (notesTruncated ? 'View all' : 'Hide')}</button>`
+                const noteIsLong = (item.notes || '').length > 500;
+                const noteToggle = !isNoteEncrypted && item.notes && !isInlineNoteEditing && (item.showNotes === false || noteIsLong)
+                    ? `<button type="button" onclick="toggleItemNotes('${item.id}')" class="text-xs text-indigo-600 dark:text-indigo-400 hover:underline font-medium">${notesHidden ? 'Show notes' : (noteIsLong && !notesExpanded ? 'View all' : 'Hide')}</button>`
                     : '';
                 const notesHtml = `
                     <div class="mt-2.5 w-full bg-gray-50 dark:bg-gray-700/60 p-2.5 rounded-xl border border-gray-100 dark:border-gray-700 break-words" data-note-item="${item.id}">
                         <div class="flex items-start gap-2">
                             <i class="fas fa-sticky-note text-amber-500 mt-0.5 flex-shrink-0"></i>
                             ${isInlineNoteEditing
-                                ? `<div class="flex-1 min-w-0"><div class="inline-note-editor-wrap"><textarea id="inlineNote_${item.id}" maxlength="4000" oninput="updateInlineNoteCount('${item.id}')" class="inline-note-editor px-3 py-2 border border-gray-300 dark:border-gray-600 rounded-xl bg-white dark:bg-gray-800 text-gray-900 dark:text-gray-100 text-sm focus:ring-2 focus:ring-indigo-500 outline-none">${escapeHtml(item.notes || '')}</textarea><div class="inline-note-resize-handle" data-resize-note="${item.id}" title="Drag to resize" aria-label="Drag to resize note"></div></div><div class="inline-note-meta"><span id="inlineNoteCount_${item.id}">${(item.notes || '').length}/4000</span><span>Drag the corner to resize</span></div></div>`
+                                ? `<div class="flex-1 min-w-0"><div class="inline-note-editor-wrap"><textarea id="inlineNote_${item.id}" maxlength="4000" oninput="updateInlineNoteCount('${item.id}')" class="inline-note-editor px-3 py-2 border border-gray-300 dark:border-gray-600 rounded-xl bg-white dark:bg-gray-800 text-gray-900 dark:text-gray-100 text-sm focus:ring-2 focus:ring-indigo-500 outline-none">${escapeHtml(
+                                    item.notesEncrypted
+                                        ? (revealedNotesContent.get(item.id) || '')
+                                        : (item.notes || '')
+                                )}</textarea><div class="inline-note-resize-handle" data-resize-note="${item.id}" title="Drag to resize" aria-label="Drag to resize note"></div></div><div class="inline-note-meta"><span id="inlineNoteCount_${item.id}">${(item.notes || '').length}/4000</span><span>Drag the corner to resize</span></div></div>`
                                 : notesDisplay}
                         </div>
                         <div class="flex items-center justify-between gap-2 mt-1">
@@ -10332,7 +10339,7 @@ async function callGoogleAPI(url, options = {}, retry = true) {
                                     ? `<button type="button" onclick="saveInlineNote('${item.id}')" class="px-2.5 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-medium">Save</button>
                                        <button type="button" onclick="cancelInlineNote('${item.id}')" class="px-2.5 py-1.5 rounded-lg border border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-700 text-gray-700 dark:text-gray-200 text-xs font-medium">Cancel</button>`
                                     : `<button type="button" onclick="copyItemNotes('${item.id}')" ${item.notes ? '' : 'disabled'} class="text-gray-400 hover:text-indigo-600 dark:hover:text-indigo-400 disabled:opacity-30 disabled:hover:text-gray-400 p-1.5 rounded-lg hover:bg-gray-100 dark:hover:bg-gray-700 transition" title="Copy notes" aria-label="Copy notes"><i class="fas fa-copy text-xs"></i></button>
-                                       ${!isNoteEncrypted ? `<button type="button" onclick="startInlineNoteEdit('${item.id}')" class="text-gray-400 hover:text-indigo-600 dark:hover:text-indigo-400 p-1.5 rounded-lg hover:bg-gray-100 dark:hover:bg-gray-700 transition" title="Edit notes" aria-label="Edit notes"><i class="fas fa-edit text-xs"></i></button>` : ''}`}
+                                       <button type="button" onclick="startInlineNoteEdit('${item.id}')" class="text-gray-400 hover:text-indigo-600 dark:hover:text-indigo-400 p-1.5 rounded-lg hover:bg-gray-100 dark:hover:bg-gray-700 transition" title="Edit notes" aria-label="Edit notes"><i class="fas fa-edit text-xs"></i></button>`}
                             </div>
                         </div>
                     </div>`;
@@ -10656,10 +10663,21 @@ async function callGoogleAPI(url, options = {}, retry = true) {
                     if (!item) { toastError('That item was changed or removed on another device. Please refresh the list.'); return; }
                     const historyBefore = historySnapshot(item);
 
-                    await withLoading(`Uploading ${files.length} file${files.length === 1 ? '' : 's'}...`, async () => {
+                    // Respect the 'Encrypt new uploads' setting even when
+                    // uploading from the item card (paperclip / camera).
+                    // The modal checkbox state is persisted to localStorage,
+                    // so we read it here without needing the modal open.
+                    let shouldEncrypt = false;
+                    try { shouldEncrypt = localStorage.getItem('expire_encryptOnUpload') === 'true' && !isTestMode; } catch (_) {}
+                    if (shouldEncrypt) {
+                        if (!(await requireVault())) return;
+                    }
+
+                    const uploadLabel = `Uploading ${files.length} file${files.length === 1 ? '' : 's'}${shouldEncrypt ? ' (encrypted)' : ''}...`;
+                    await withLoading(uploadLabel, async () => {
                         uploadResults = await uploadAttachmentFiles(files, (completed, total) => {
-                            showLoading(`Uploading files (${completed}/${total})...`);
-                        });
+                            showLoading(`Uploading files (${completed}/${total})${shouldEncrypt ? ' (encrypted)' : ''}...`);
+                        }, { encrypt: shouldEncrypt });
                     });
 
                     const successfulUploads = uploadResults.filter(result => result && result.fileId);
@@ -10673,10 +10691,13 @@ async function callGoogleAPI(url, options = {}, retry = true) {
                     item.attachments = Array.isArray(item.attachments) ? item.attachments : [];
                     const addedDate = getTodayDateString();
                     successfulUploads.forEach(result => {
+                        const wasEncrypted = result.encrypted === true;
                         item.attachments.push({
                             driveFileId: result.fileId,
                             name: result.file.name,
-                            mimeType: result.file.type || 'application/octet-stream',
+                            mimeType: wasEncrypted ? 'application/octet-stream' : (result.file.type || 'application/octet-stream'),
+                            originalMimeType: wasEncrypted ? (result.file.type || 'application/octet-stream') : undefined,
+                            encrypted: wasEncrypted,
                             addedDate
                         });
                     });
@@ -10746,11 +10767,24 @@ async function callGoogleAPI(url, options = {}, retry = true) {
             const item = appData.items.find(i => i.id === itemId);
             const textarea = document.getElementById(`inlineNote_${itemId}`);
             if (!item || !textarea) return;
-            const notes = textarea.value.trim().slice(0, 4000);
-            const oldNotes = item.notes || '';
-            if (notes === oldNotes) {
+            const newPlainNotes = textarea.value.trim().slice(0, 4000);
+            const wasEncrypted = item.notesEncrypted === true;
+
+            // Determine current plaintext for the equality short-circuit.
+            let currentPlain;
+            if (wasEncrypted) {
+                currentPlain = revealedNotesContent.get(itemId);
+                if (currentPlain === undefined) {
+                    try { currentPlain = await CryptoVault.decryptString(item.notes); }
+                    catch (e) { toastError('Could not decrypt note: ' + e.message); return; }
+                }
+            } else {
+                currentPlain = item.notes || '';
+            }
+
+            if (newPlainNotes === currentPlain.trim()) {
                 inlineNoteEditItemId = null;
-                    renderAll();
+                renderAll();
                 return;
             }
 
@@ -10762,25 +10796,22 @@ async function callGoogleAPI(url, options = {}, retry = true) {
                     renderAll();
                     return;
                 }
-                const latestOldNotes = freshItem.notes || '';
-                if (notes === latestOldNotes) {
-                    inlineNoteEditItemId = null;
-                    renderAll();
-                    return;
-                }
-                const historyBefore = historySnapshot(freshItem);
-                historyBefore.notes = latestOldNotes;
 
-                // Mutate the item's notes synchronously, then kick off the
-                // history save in the background so it runs in parallel with
-                // the two visible stages below.
-                //
-                // suppressLoading: true keeps recordItemHistory from pushing
-                // its own "Saving history..." message onto the loading stack
-                // (that message would otherwise flash between stage 1 and
-                // stage 2 for a frame). Stage 3 is instead shown explicitly
-                // at the end — and only when the save is still pending.
-                freshItem.notes = notes;
+                // Compute the new stored value: ciphertext if the item was
+                // encrypted, plaintext otherwise.
+                let newStoredNotes;
+                if (wasEncrypted) {
+                    newStoredNotes = await CryptoVault.encryptString(newPlainNotes);
+                } else {
+                    newStoredNotes = newPlainNotes;
+                }
+
+                const historyBefore = historySnapshot(freshItem);
+                historyBefore.notes = wasEncrypted ? '🔒 (encrypted)' : (freshItem.notes || '');
+
+                freshItem.notes = newStoredNotes;
+                if (wasEncrypted) revealedNotesContent.set(itemId, newPlainNotes);
+
                 let historyDone = false;
                 const historySavePromise = recordItemHistory(
                     itemId, 'updated', 'inline_note', historyBefore, historySnapshot(freshItem),
@@ -10788,13 +10819,18 @@ async function callGoogleAPI(url, options = {}, retry = true) {
                 ).then(result => { historyDone = true; return result; });
 
                 try {
-                    // Stage 1: update the calendar event (only when the item has one).
+                    // Stage 1: calendar update. For encrypted notes we send
+                    // an empty description so plaintext never leaves the
+                    // device via the Calendar API.
                     if (freshItem.eventId) {
                         showLoading('Updating calendar event...');
-                        await updateCalendarEventNotes(freshItem.eventId, notes, freshItem.tags || []);
+                        await updateCalendarEventNotes(
+                            freshItem.eventId,
+                            wasEncrypted ? '' : newPlainNotes,
+                            freshItem.tags || []
+                        );
                     }
 
-                    // Stage 2: save the item JSON (attachments, notes, etc.).
                     showLoading('Saving note...');
                     if (isTestMode) {
                         localStorage.setItem('expire_testData', JSON.stringify(appData));
@@ -10802,11 +10838,7 @@ async function callGoogleAPI(url, options = {}, retry = true) {
                         await syncToCloud();
                     }
 
-                    // Stage 3: wait for the background history save. Usually
-                    // instantaneous because it started before stages 1 and 2.
-                    if (!historyDone) {
-                        showLoading('Saving history...');
-                    }
+                    if (!historyDone) showLoading('Saving history...');
                     await historySavePromise;
                 } finally {
                     hideLoading();
@@ -10815,7 +10847,6 @@ async function callGoogleAPI(url, options = {}, retry = true) {
                 renderAll();
                 toastSuccess('Notes saved.');
             } catch (error) {
-                item.notes = oldNotes;
                 toastError('Failed to save notes: ' + error.message);
             }
         }
@@ -10873,6 +10904,18 @@ async function callGoogleAPI(url, options = {}, retry = true) {
             if (!(await refreshLatestFromCloudBeforeEdit('editing the note'))) return;
             const item = appData.items.find(i => i.id === itemId);
             if (!item) return;
+            // Encrypted notes must be decrypted before the textarea is
+            // populated, otherwise the user would be editing the ciphertext.
+            if (item.notesEncrypted && !revealedNotesContent.has(itemId)) {
+                if (!(await requireVault())) return;
+                try {
+                    const plain = await CryptoVault.decryptString(item.notes);
+                    revealedNotesContent.set(itemId, plain);
+                } catch (e) {
+                    toastError('Could not decrypt note: ' + e.message);
+                    return;
+                }
+            }
             inlineNoteEditItemId = itemId;
             renderAll();
             setTimeout(() => {
@@ -10896,12 +10939,23 @@ async function callGoogleAPI(url, options = {}, retry = true) {
                 showToast('There are no notes to copy.', 'info');
                 return;
             }
+            let textToCopy = item.notes;
+            if (item.notesEncrypted) {
+                const cached = revealedNotesContent.get(itemId);
+                if (cached !== undefined) {
+                    textToCopy = cached;
+                } else {
+                    if (!(await requireVault())) return;
+                    try { textToCopy = await CryptoVault.decryptString(item.notes); }
+                    catch (e) { toastError('Could not decrypt note: ' + e.message); return; }
+                }
+            }
             try {
                 if (navigator.clipboard && window.isSecureContext) {
-                    await navigator.clipboard.writeText(item.notes);
+                    await navigator.clipboard.writeText(textToCopy);
                 } else {
                     const textarea = document.createElement('textarea');
-                    textarea.value = item.notes;
+                    textarea.value = textToCopy;
                     textarea.style.position = 'fixed';
                     textarea.style.opacity = '0';
                     document.body.appendChild(textarea);
