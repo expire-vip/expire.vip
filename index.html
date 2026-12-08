@@ -1629,11 +1629,6 @@
 </div>
             <!-- DASHBOARD APP (Hidden initially, shown after login / test) -->
             <div id="appScreen" class="hidden-auth">
-                <div id="vaultBanner" class="hidden mb-3 p-2.5 rounded-xl border bg-indigo-50 dark:bg-indigo-950/40 border-indigo-200 dark:border-indigo-800 text-xs text-indigo-800 dark:text-indigo-200 flex items-center gap-2">
-                    <i class="fas fa-lock"></i>
-                    <span class="flex-1"><strong>Encryption is on.</strong> Some notes or attachments are locked — click Unlock to view them.</span>
-                    <button type="button" onclick="vaultBannerUnlock()" class="px-2.5 py-1 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white text-[11px] font-semibold">Unlock</button>
-                </div>
                 <!-- Search -->
                 <div class="search-controls-row relative mb-3">
                     <div class="search-input-wrap">
@@ -3571,6 +3566,7 @@ async function callGoogleAPI(url, options = {}, retry = true) {
             populateTimezoneSelect();
             renderCustomCategoriesList();
             renderSettingsTagsList();
+            renderVaultSettingsUI();
         }
         function closeSettings() {
             editingCustomCategoryIndex = null;
@@ -6624,6 +6620,28 @@ async function callGoogleAPI(url, options = {}, retry = true) {
             if (typeof CryptoVault === 'undefined') return 'unavailable';
             if (!CryptoVault.isInitialized()) return 'not-setup';
             return CryptoVault.isUnlocked() ? 'unlocked' : 'locked';
+        }
+
+        function renderVaultSettingsUI() {
+            const state = vaultState();
+            const statusEl = document.getElementById('vaultSettingsStatus');
+            const notSetup = document.getElementById('vaultSettingsNotSetup');
+            const locked = document.getElementById('vaultSettingsLocked');
+            const unlocked = document.getElementById('vaultSettingsUnlocked');
+            if (!statusEl || !notSetup || !locked || !unlocked) return;
+            statusEl.textContent =
+                state === 'unavailable' ? 'Unavailable'
+                : state === 'not-setup' ? 'Not set up'
+                : state === 'locked' ? 'Locked'
+                : 'Unlocked';
+            statusEl.className = 'text-xs font-semibold ' + (
+                state === 'unlocked' ? 'text-green-600 dark:text-green-400'
+                : state === 'locked' ? 'text-amber-600 dark:text-amber-400'
+                : 'text-gray-400 dark:text-gray-500'
+            );
+            notSetup.classList.toggle('hidden', state !== 'not-setup');
+            locked.classList.toggle('hidden', state !== 'locked');
+            unlocked.classList.toggle('hidden', state !== 'unlocked');
         }
 
         async function requireVault() {
@@ -11005,6 +11023,7 @@ async function callGoogleAPI(url, options = {}, retry = true) {
             updateSearchUI();
             updateViewModeUI();
             renderVaultBanner();
+            renderVaultSettingsUI();
             renderNotesEncryptionUI();
             renderSearchPins();
             renderItems();
