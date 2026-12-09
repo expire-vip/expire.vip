@@ -2553,7 +2553,8 @@
         let vaultUnlockUseRecovery = false;
         let pendingRecoveryKey = null;
         let activeTag = null;
-        let pinnedSearches = [];  // Committed queries; [] means single-search mode (default)
+        let pinnedSearches = [];
+        let pinsSuspended = false;  // Session-only: pins paused while a status filter is active  // Committed queries; [] means single-search mode (default)
         let isLoading = false;
         // Keep loading indicators stable when user actions contain nested async stages.
         // Each nested withLoading() restores the parent message instead of hiding the overlay.
@@ -9390,10 +9391,12 @@ async function callGoogleAPI(url, options = {}, retry = true) {
             const queries = [];
             const currentInput = (document.getElementById('searchInput')?.value || '').trim();
             if (currentInput) queries.push(currentInput);
-            pinnedSearches.forEach(q => {
-                const trimmed = String(q || '').trim();
-                if (trimmed) queries.push(trimmed);
-            });
+            if (!pinsSuspended) {
+                pinnedSearches.forEach(q => {
+                    const trimmed = String(q || '').trim();
+                    if (trimmed) queries.push(trimmed);
+                });
+            }
             return queries;
         }
 
@@ -9414,6 +9417,13 @@ async function callGoogleAPI(url, options = {}, retry = true) {
             const input = document.getElementById('searchInput');
             const query = (input?.value || '').trim();
             if (!query) return;
+            // Adding a pin is a "return to my pins" action: end any
+            // suspension and drop the status filter so the new pin's
+            // results are visible.
+            if (pinsSuspended) {
+                pinsSuspended = false;
+                activeStatFilter = 'all';
+            }
             // Duplicate pin: just clear the input, no need to add a second chip.
             if (pinnedSearches.some(q => q.toLowerCase() === query.toLowerCase())) {
                 input.value = '';
@@ -9444,6 +9454,7 @@ async function callGoogleAPI(url, options = {}, retry = true) {
         function clearAllPinnedSearches() {
             if (!pinnedSearches.length) return;
             pinnedSearches = [];
+            pinsSuspended = false;
             persistSearchPins();
             renderAll();
         }
@@ -9463,6 +9474,19 @@ async function callGoogleAPI(url, options = {}, retry = true) {
             try {
                 cb.checked = localStorage.getItem('expire_encryptOnUpload') === 'true';
             } catch (_) { cb.checked = false; }
+        }
+
+        function suspendPinsForStatView() {
+            if (pinnedSearches.length > 0 && !pinsSuspended) {
+                pinsSuspended = true;
+            }
+        }
+
+        function resumeSuspendedPins() {
+            if (!pinsSuspended) return;
+            pinsSuspended = false;
+            renderAll();
+            toastInfo('Searches resumed.');
         }
 
         function persistSearchPins() {
@@ -9500,6 +9524,15 @@ async function callGoogleAPI(url, options = {}, retry = true) {
                 return;
             }
             wrapper.classList.remove('hidden');
+            if (pinsSuspended) {
+                const n = pinnedSearches.length;
+                container.innerHTML = `
+                    <span class="text-[11px] font-semibold text-amber-600 dark:text-amber-400 uppercase tracking-wide mr-1">⏸️ ${n} search${n === 1 ? '' : 'es'} paused</span>
+                    <button type="button" onclick="resumeSuspendedPins()" class="text-xs px-2.5 py-1 rounded-full bg-indigo-600 text-white hover:bg-indigo-700 font-medium">Resume</button>
+                    <button type="button" onclick="clearAllPinnedSearches()" class="text-xs text-gray-500 dark:text-gray-400 hover:text-red-500 dark:hover:text-red-400 underline underline-offset-2 ml-1">Clear pins</button>
+                `;
+                return;
+            }
             const chips = pinnedSearches.map((q, idx) => {
                 // If the pinned query is an exact item ID, append the item's
                 // title so the chip reads "<id> · <title>" instead of a bare
@@ -9911,6 +9944,11 @@ async function callGoogleAPI(url, options = {}, retry = true) {
 
         function jumpToStatFilter(key) {
             closeQuickJumpPanel();
+            // Entering a specific status view: suspend pins so the jump
+            // targets ALL items in that status, not just pinned ones.
+            if (key !== 'all') {
+                suspendPinsForStatView();
+            }
             const baseItems = getBaseFilteredItems();
             let targetItems = getItemsForStatBucket(baseItems, key);
             if (!targetItems.length) {
@@ -9943,8 +9981,11 @@ async function callGoogleAPI(url, options = {}, retry = true) {
         function setStatFilter(key) {
             if (activeStatFilter === key) {
                 activeStatFilter = 'all';
+                // De-activating the status filter returns to the pin view.
+                if (pinsSuspended) pinsSuspended = false;
             } else {
                 activeStatFilter = key;
+                suspendPinsForStatView();
             }
             renderAll();
         }
