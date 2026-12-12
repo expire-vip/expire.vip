@@ -9804,6 +9804,39 @@ async function callGoogleAPI(url, options = {}, retry = true) {
 
         function toggleCompactView() { setCompactView(!compactView); }
 
+        function toggleLifetimeInfo(itemId, event) {
+            if (event) {
+                event.stopPropagation();
+                event.preventDefault();
+            }
+            const el = document.getElementById(`lifetime-info-${itemId}`);
+            if (!el) return;
+            const willShow = el.classList.contains('hidden');
+            // Close any other open lifetime popover first.
+            document.querySelectorAll('.lifetime-popover').forEach(other => {
+                if (other !== el) other.classList.add('hidden');
+            });
+            el.classList.toggle('hidden', !willShow);
+            const trigger = el.parentElement?.querySelector('.lifetime-trigger');
+            if (trigger) trigger.setAttribute('aria-expanded', willShow ? 'true' : 'false');
+        }
+
+        function closeAllLifetimePopovers() {
+            document.querySelectorAll('.lifetime-popover').forEach(el => el.classList.add('hidden'));
+            document.querySelectorAll('.lifetime-trigger').forEach(t => t.setAttribute('aria-expanded', 'false'));
+        }
+
+        // Close popovers when tapping anywhere outside one.
+        document.addEventListener('click', (event) => {
+            if (event.target.closest('.lifetime-popover') || event.target.closest('.lifetime-trigger')) return;
+            closeAllLifetimePopovers();
+        });
+
+        // Also close on Escape.
+        document.addEventListener('keydown', (event) => {
+            if (event.key === 'Escape') closeAllLifetimePopovers();
+        });
+
         function toggleItemExpanded(event, itemId) {
             if (event) event.stopPropagation();
             if (expandedCompactItems.has(itemId)) expandedCompactItems.delete(itemId);
@@ -10475,9 +10508,26 @@ async function callGoogleAPI(url, options = {}, retry = true) {
                 }
 
                 const lifetimeInfo = getLifetimeInfo(item);
-                const lifetimeHtml = lifetimeInfo
-                    ? `<span class="text-xs text-indigo-600 dark:text-indigo-400" title="Reference: ${escapeHtml(lifetimeInfo.referenceDate)}${lifetimeInfo.endDate ? `; End: ${escapeHtml(lifetimeInfo.endDate)}` : ''}">⏳ ${escapeHtml(lifetimeInfo.text)}${lifetimeInfo.ongoing ? ' (ongoing)' : ''}</span>`
-                    : '';
+                const lifetimeHtml = lifetimeInfo ? (() => {
+                    const infoId = `lifetime-info-${item.id}`;
+                    const endLabel = lifetimeInfo.endDate || 'Ongoing (uses today)';
+                    const ignoredNote = lifetimeInfo.ignoredEnd
+                        ? '<div class="text-[10px] italic text-gray-500 dark:text-gray-400 mt-1.5 pt-1.5 border-t border-indigo-100 dark:border-indigo-800/40">Expiration date is ignored for lifetime.</div>'
+                        : '';
+                    const tooltip = `Reference: ${lifetimeInfo.referenceDate}${lifetimeInfo.endDate ? `; End: ${lifetimeInfo.endDate}` : ''}`;
+                    return `<div class="relative inline-flex items-center">
+                        <button type="button" onclick="toggleLifetimeInfo('${item.id}', event)" class="lifetime-trigger inline-flex items-center gap-1 text-xs text-indigo-600 dark:text-indigo-400 rounded px-0.5 hover:underline active:opacity-70" title="${escapeHtml(tooltip)}" aria-label="Show lifetime details" aria-expanded="false">
+                            <span>⏳ ${escapeHtml(lifetimeInfo.text)}${lifetimeInfo.ongoing ? ' (ongoing)' : ''}</span>
+                            <i class="fas fa-info-circle text-[10px] opacity-60" aria-hidden="true"></i>
+                        </button>
+                        <div id="${infoId}" class="lifetime-popover hidden absolute left-0 bottom-full mb-1.5 z-[60] w-56 max-w-[calc(100vw-2rem)] p-2.5 rounded-xl bg-white dark:bg-gray-800 border border-indigo-200 dark:border-indigo-700 shadow-lg text-[11px] text-gray-700 dark:text-gray-200 space-y-0.5" role="tooltip">
+                            <div class="font-semibold text-indigo-700 dark:text-indigo-300 text-[10px] uppercase tracking-wide mb-1">Lifetime details</div>
+                            <div><span class="font-semibold">Reference:</span> ${escapeHtml(lifetimeInfo.referenceDate)}</div>
+                            <div><span class="font-semibold">End:</span> ${escapeHtml(endLabel)}</div>
+                            ${ignoredNote}
+                        </div>
+                    </div>`;
+                })() : '';
 
                 // Attachments display with preview
                 let attachmentsHtml = '';
