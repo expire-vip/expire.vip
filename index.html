@@ -9385,13 +9385,24 @@ async function callGoogleAPI(url, options = {}, retry = true) {
             const normalized = normalizeSearchText(value).trim();
             if (!normalized) return { phrases: [], words: [] };
 
+            // The search box may contain "<id> · <name>" when populated
+            // by searchForItemId(). The middle dot (U+00B7) is not part of
+            // any item's searchable text, so a literal search for
+            // "3f · Buy shoes" would fail to match. Treat it as whitespace
+            // so the words "3f", "buy", "shoes" are checked against the
+            // item's haystack instead. Same treatment inside phrases so
+            // quoted searches don't break either.
             const phrases = [];
             const withoutPhrases = normalized.replace(/"([^"]+)"/g, (_, phrase) => {
-                const clean = phrase.trim();
+                const clean = phrase.trim().replace(/\u00B7/g, ' ').replace(/\s+/g, ' ').trim();
                 if (clean) phrases.push(clean);
                 return ' ';
             });
-            const words = withoutPhrases.split(/\s+/).map(s => s.trim()).filter(Boolean);
+            const words = withoutPhrases
+                .replace(/\u00B7/g, ' ')
+                .split(/\s+/)
+                .map(s => s.trim())
+                .filter(Boolean);
             return { phrases, words };
         }
 
@@ -9418,11 +9429,36 @@ async function callGoogleAPI(url, options = {}, retry = true) {
                 normalized = normalized.slice(1, -1).trim();
             }
             if (!normalized) return null;
-            return (appData.items || []).find(item => {
+
+            // First try: the full normalized input is an ID (the classic
+            // case — user typed or pasted just the ID).
+            let match = (appData.items || []).find(item => {
                 const rawId = normalizeSearchText(item.id);
                 const displayId = normalizeSearchText(getDisplayItemId(item.id));
                 return rawId === normalized || displayId === normalized;
-            }) || null;
+            });
+            if (match) return match;
+
+            // Second try: the search box was populated with
+            // "<id> · <name>" by searchForItemId() (and persisted across
+            // reloads). Extract the leading ID part and match on that.
+            // The separator is " · " (space, middle-dot, space); we look
+            // for the first occurrence so that item names containing a
+            // middle dot still match on the correct prefix.
+            const SEP = ' · ';
+            const sepIdx = normalized.indexOf(SEP);
+            if (sepIdx > 0) {
+                const idPart = normalized.slice(0, sepIdx).trim();
+                if (idPart) {
+                    match = (appData.items || []).find(item => {
+                        const rawId = normalizeSearchText(item.id);
+                        const displayId = normalizeSearchText(getDisplayItemId(item.id));
+                        return rawId === idPart || displayId === idPart;
+                    });
+                    if (match) return match;
+                }
+            }
+            return null;
         }
 
         function isExactItemIdSearch() {
@@ -9744,8 +9780,19 @@ async function callGoogleAPI(url, options = {}, retry = true) {
             // pinned views should survive a Duplicate, a Create, or a
             // "find this item" click. The result is the union of the item
             // in question (matched by its ID) and any pinned matches.
-            // Use the compact display/search form in the search box.
-            input.value = getDisplayItemId(itemId);
+            //
+            // The search box shows "<displayId> · <name>" so the user can
+            // see later (after a reload, or hours later) which item the
+            // search is for, without having to remember the ID. The exact
+            // match still works: getExactItemIdSearchMatch() extracts the
+            // leading ID part, and parseSearchQuery() treats the middle
+            // dot as whitespace so normal search still finds the item when
+            // pins are active and the exact-ID bypass doesn't fire.
+            const item = appData.items.find(i => String(i.id) === String(itemId));
+            const displayId = getDisplayItemId(itemId);
+            input.value = item && item.name
+                ? `${displayId} · ${item.name}`
+                : displayId;
             persistSearchQuery(input.value);
             hideSearchSuggestions();
             updateSearchUI();
