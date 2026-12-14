@@ -1962,10 +1962,10 @@
                         </button>
                     </div>
                     <label class="mt-3 inline-flex items-start gap-2 cursor-pointer text-sm font-medium text-gray-600 dark:text-gray-400 select-none">
-                        <input type="checkbox" id="itemEncryptUploads" onchange="persistEncryptOnUpload()" class="rounded border-gray-300 dark:border-gray-600 text-indigo-600 focus:ring-indigo-500 w-4 h-4 mt-0.5 flex-shrink-0">
+                        <input type="checkbox" id="itemEncryptUploads" class="rounded border-gray-300 dark:border-gray-600 text-indigo-600 focus:ring-indigo-500 w-4 h-4 mt-0.5 flex-shrink-0">
                         <span>
-                            <span class="block">🔒 Encrypt new uploads</span>
-                            <span class="block text-xs text-gray-400 dark:text-gray-500 font-normal mt-0.5">Files will be encrypted before upload. Requires the vault to be unlocked.</span>
+                            <span class="block">🔒 Encrypt new uploads for this item</span>
+                            <span class="block text-xs text-gray-400 dark:text-gray-500 font-normal mt-0.5">Files uploaded to this item will be encrypted before upload. Requires the vault to be unlocked. This is a per-item setting — change the default in Settings.</span>
                         </span>
                     </label>
                     <p class="text-xs text-gray-400 dark:text-gray-500 mt-2">Use Upload Files for existing photos/files, or Take Photo to capture a new image and inspect it with zoom before uploading. Multiple files can be selected at once; files larger than 5 MB trigger a warning.</p>
@@ -2301,6 +2301,22 @@
                     <div class="flex items-center justify-between mb-2">
                         <label class="block text-sm font-medium text-gray-700 dark:text-gray-300">Encryption</label>
                         <span id="vaultSettingsStatus" class="text-xs font-semibold text-gray-400 dark:text-gray-500">Not set up</span>
+                    </div>
+                    <div class="space-y-2 mb-3">
+                        <label class="inline-flex items-start gap-2 cursor-pointer text-sm font-medium text-gray-600 dark:text-gray-400 select-none">
+                            <input type="checkbox" id="settingsDefaultEncryptUploads" class="rounded border-gray-300 dark:border-gray-600 text-indigo-600 focus:ring-indigo-500 w-4 h-4 mt-0.5 flex-shrink-0">
+                            <span>
+                                <span class="block">Encrypt new uploads by default</span>
+                                <span class="block text-xs text-gray-400 dark:text-gray-500 font-normal mt-0.5">New items start with the "Encrypt new uploads" checkbox ticked. Existing items keep their own setting.</span>
+                            </span>
+                        </label>
+                        <label class="inline-flex items-start gap-2 cursor-pointer text-sm font-medium text-gray-600 dark:text-gray-400 select-none">
+                            <input type="checkbox" id="settingsDuplicateCopiesEncrypt" class="rounded border-gray-300 dark:border-gray-600 text-indigo-600 focus:ring-indigo-500 w-4 h-4 mt-0.5 flex-shrink-0">
+                            <span>
+                                <span class="block">Copy encryption setting when duplicating</span>
+                                <span class="block text-xs text-gray-400 dark:text-gray-500 font-normal mt-0.5">Duplicated and renewed items inherit the source item's setting. Turn off to use the default above instead.</span>
+                            </span>
+                        </label>
                     </div>
                     <div id="vaultSettingsNotSetup" class="space-y-2">
                         <p class="text-xs text-gray-500 dark:text-gray-400">Encrypt sensitive notes and attachments. Auto-locks after 15 minutes of inactivity.</p>
@@ -3571,6 +3587,10 @@ async function callGoogleAPI(url, options = {}, retry = true) {
             renderSettingsTagsList();
             renderVaultSettingsUI();
             startVaultSettingsTimer();
+            const defaultEncryptCb = document.getElementById('settingsDefaultEncryptUploads');
+            if (defaultEncryptCb) defaultEncryptCb.checked = appData.settings?.defaultEncryptUploads === true;
+            const dupCopiesCb = document.getElementById('settingsDuplicateCopiesEncrypt');
+            if (dupCopiesCb) dupCopiesCb.checked = appData.settings?.duplicateCopiesEncryptSetting !== false;
         }
         function closeSettings() {
             editingCustomCategoryIndex = null;
@@ -3582,6 +3602,10 @@ async function callGoogleAPI(url, options = {}, retry = true) {
             if (!(await ensureLatestCloudDataBeforeWrite('saving settings'))) return;
             const newTz = document.getElementById('timezoneSelect').value;
             appData.settings.timezone = newTz;
+            const defaultEncryptCb = document.getElementById('settingsDefaultEncryptUploads');
+            if (defaultEncryptCb) appData.settings.defaultEncryptUploads = defaultEncryptCb.checked === true;
+            const dupCopiesCb = document.getElementById('settingsDuplicateCopiesEncrypt');
+            if (dupCopiesCb) appData.settings.duplicateCopiesEncryptSetting = dupCopiesCb.checked === true;
             appData.customCategories = appData.customCategories || [];
             appData.knownTags = appData.knownTags || [];
             if (isTestMode) {
@@ -3604,6 +3628,21 @@ async function callGoogleAPI(url, options = {}, retry = true) {
             }
             if (!appData.settings.chainRenewalIntervals || typeof appData.settings.chainRenewalIntervals !== 'object' || Array.isArray(appData.settings.chainRenewalIntervals)) {
                 appData.settings.chainRenewalIntervals = {};
+            }
+            // One-time migration for the global "Encrypt new uploads" setting.
+            // Old design stored it in localStorage, so the checkbox lived
+            // visually in the per-item modal but actually applied globally.
+            // New design:
+            //   settings.defaultEncryptUploads       — value for new items
+            //   settings.duplicateCopiesEncryptSetting — whether duplicate/
+            //     renew inherits parent's encryptNewUploads
+            if (appData.settings.defaultEncryptUploads === undefined) {
+                let migrated = false;
+                try { migrated = localStorage.getItem('expire_encryptOnUpload') === 'true'; } catch (_) {}
+                appData.settings.defaultEncryptUploads = migrated;
+            }
+            if (appData.settings.duplicateCopiesEncryptSetting === undefined) {
+                appData.settings.duplicateCopiesEncryptSetting = true;
             }
             appData.items.forEach(item => {
                 if (item.noExpiration === undefined) {
@@ -3629,6 +3668,9 @@ async function callGoogleAPI(url, options = {}, retry = true) {
                 if (!Array.isArray(item.amounts)) item.amounts = [];
                 if (item.lifetimeIgnoreEnd === undefined) item.lifetimeIgnoreEnd = false;
                 if (item.notesEncrypted === undefined) item.notesEncrypted = false;
+                if (item.encryptNewUploads === undefined) {
+                    item.encryptNewUploads = appData.settings.defaultEncryptUploads === true;
+                }
                 if (Array.isArray(item.attachments)) {
                     item.attachments = item.attachments.map(a => ({ ...a, encrypted: a.encrypted === true }));
                 }
@@ -3825,6 +3867,7 @@ async function callGoogleAPI(url, options = {}, retry = true) {
                 } : { enabled: false, value: 1, unit: 'years', base: 'previous' },
                 skipCalendar: item.skipCalendar === true,
                 calendarId: item.calendarId || '',
+                encryptNewUploads: item.encryptNewUploads === true,
                 amounts: canonicalizeHistoryArray(item.amounts || [], (a, b) => String(a.id || '').localeCompare(String(b.id || '')))
                     .map(a => ({ id: a.id || '', value: Number(a.value) || 0, currency: a.currency || 'RON', note: a.note || '' })),
                 attachments,
@@ -3860,6 +3903,7 @@ async function callGoogleAPI(url, options = {}, retry = true) {
             add('renewal', b.renewal || {}, a.renewal || {});
             add('skipCalendar', !!b.skipCalendar, !!a.skipCalendar);
             add('calendarId', b.calendarId || '', a.calendarId || '');
+            add('encryptNewUploads', !!b.encryptNewUploads, !!a.encryptNewUploads);
             add('amounts', b.amounts || [], a.amounts || []);
             add('attachments', b.attachments || [], a.attachments || []);
             add('showNotes', b.showNotes !== false, a.showNotes !== false);
@@ -4135,6 +4179,7 @@ async function callGoogleAPI(url, options = {}, retry = true) {
                 case 'showNotes': return value ? 'Shown' : 'Hidden';
                 case 'skipCalendar': return value ? 'No calendar event' : 'With calendar event';
                 case 'calendarId': return value ? (cachedCalendarList?.find(c => c.id === value)?.summary || value) : 'Primary calendar';
+                case 'encryptNewUploads': return value ? 'Encrypt new uploads' : 'Do not encrypt new uploads';
                 case 'amounts': {
                     if (!value || !value.length) return 'None';
                     return formatAmountSummary(value) || 'None';
@@ -6600,6 +6645,7 @@ async function callGoogleAPI(url, options = {}, retry = true) {
                 })(),
                 amounts: formAmounts.map(a => ({ ...a })),
                 notesEncrypted: formNotesEncrypted,
+                encryptNewUploads: document.getElementById('itemEncryptUploads')?.checked === true,
                 lifetimeIgnoreEnd: document.getElementById('itemLifetimeIgnoreEnd')?.checked === true
             };
 
@@ -7386,7 +7432,9 @@ async function callGoogleAPI(url, options = {}, retry = true) {
             // Reset attachments
             formAttachments = [];
             renderAttachments();
-            restoreEncryptOnUpload();
+            // New item: the checkbox starts at the global default from Settings.
+            const encryptCbAdd = document.getElementById('itemEncryptUploads');
+            if (encryptCbAdd) encryptCbAdd.checked = appData.settings?.defaultEncryptUploads === true;
             // Reset dirty state
             setTimeout(() => { captureInitialFormState(); }, 50);
             document.getElementById('itemModal').classList.remove('hidden');
@@ -7474,7 +7522,9 @@ async function callGoogleAPI(url, options = {}, retry = true) {
             // Attachments
             formAttachments = item.attachments ? [...item.attachments] : [];
             renderAttachments();
-            restoreEncryptOnUpload();
+            // Existing item: the checkbox reflects the item's own setting.
+            const encryptCbEdit = document.getElementById('itemEncryptUploads');
+            if (encryptCbEdit) encryptCbEdit.checked = item.encryptNewUploads === true;
             setTimeout(() => { captureInitialFormState(); }, 50);
             document.getElementById('itemModal').classList.remove('hidden');
             lockItemModalScroll();
@@ -8560,6 +8610,9 @@ async function callGoogleAPI(url, options = {}, retry = true) {
                         skipCalendar: item.skipCalendar === true,
                         calendarId: item.calendarId || '',
                         calendarName: item.calendarName || getCachedCalendarName(item.calendarId || '') || '',
+                        encryptNewUploads: appData.settings?.duplicateCopiesEncryptSetting === false
+                            ? (appData.settings?.defaultEncryptUploads === true)
+                            : (item.encryptNewUploads === true),
                         referenceDate,
                         endDate: '',
                         lifetimeIgnoreEnd: item.lifetimeIgnoreEnd === true,
@@ -9109,6 +9162,7 @@ async function callGoogleAPI(url, options = {}, retry = true) {
                             amounts: formAmounts.map(a => ({ ...a })),
                             showNotes,
                             skipCalendar,
+                            encryptNewUploads: document.getElementById('itemEncryptUploads')?.checked === true,
                             calendarId: selectedCalendarId || '',
                             calendarName: selectedCalendarName || '',
                             original_event_id: old.original_event_id || null,
@@ -9168,6 +9222,7 @@ async function callGoogleAPI(url, options = {}, retry = true) {
                             previewAttachments: [],
                             showNotes,
                             skipCalendar,
+                            encryptNewUploads: document.getElementById('itemEncryptUploads')?.checked === true,
                             calendarId: selectedCalendarIdCreate || '',
                             calendarName: selectedCalendarNameCreate || '',
                             original_event_id: null,
@@ -9460,20 +9515,17 @@ async function callGoogleAPI(url, options = {}, retry = true) {
         }
 
         function persistEncryptOnUpload() {
-            const cb = document.getElementById('itemEncryptUploads');
-            if (!cb) return;
-            try {
-                if (cb.checked) localStorage.setItem('expire_encryptOnUpload', 'true');
-                else localStorage.removeItem('expire_encryptOnUpload');
-            } catch (_) {}
+            // No-op. The "Encrypt new uploads" checkbox is now a per-item
+            // setting stored as item.encryptNewUploads. The default for new
+            // items lives in settings.defaultEncryptUploads. This function
+            // is kept as a no-op for compatibility with cached onchange
+            // attributes from earlier versions.
         }
 
         function restoreEncryptOnUpload() {
-            const cb = document.getElementById('itemEncryptUploads');
-            if (!cb) return;
-            try {
-                cb.checked = localStorage.getItem('expire_encryptOnUpload') === 'true';
-            } catch (_) { cb.checked = false; }
+            // No-op. The modal populates the checkbox from
+            // item.encryptNewUploads (edit) or settings.defaultEncryptUploads
+            // (add) directly in openAddModal / openEditModal.
         }
 
         function suspendPinsForStatView() {
@@ -10834,7 +10886,15 @@ async function callGoogleAPI(url, options = {}, retry = true) {
                     // The modal checkbox state is persisted to localStorage,
                     // so we read it here without needing the modal open.
                     let shouldEncrypt = false;
-                    try { shouldEncrypt = localStorage.getItem('expire_encryptOnUpload') === 'true' && !isTestMode; } catch (_) {}
+                    if (!isTestMode) {
+                        // Prefer the item's own setting; fall back to the global
+                        // default for legacy items that don't have it yet.
+                        if (typeof item.encryptNewUploads === 'boolean') {
+                            shouldEncrypt = item.encryptNewUploads;
+                        } else if (appData.settings?.defaultEncryptUploads === true) {
+                            shouldEncrypt = true;
+                        }
+                    }
                     if (shouldEncrypt) {
                         if (!(await requireVault())) return;
                     }
