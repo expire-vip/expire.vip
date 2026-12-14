@@ -11648,13 +11648,11 @@ async function callGoogleAPI(url, options = {}, retry = true) {
             const option = event.target.closest('[data-search-suggestion-id]');
             if (!option) return;
             const itemId = option.getAttribute('data-search-suggestion-id');
-            // Use the human-friendly string ID form in the search box.
-            searchInputEl.value = getDisplayItemId(itemId);
-            persistSearchQuery(searchInputEl.value);
-            hideSearchSuggestions();
-            updateSearchUI();
-            renderAll();
-            searchInputEl.blur();
+            // Route through searchForItemId so the search box gets the
+            // "<id> · <name>" format. Passing focusSearch=false keeps the
+            // input blurred, and the scroll below still brings the item
+            // into view.
+            searchForItemId(itemId, false);
             requestAnimationFrame(() => scrollToItemCard(itemId));
         });
         // Manual toggle via the "N matches" badge.
