@@ -9031,12 +9031,14 @@ async function callGoogleAPI(url, options = {}, retry = true) {
                 notes = existing?.notes || '';
                 notesEncryptedFlag = true;
             } else if (formNotesEncrypted && formNotesRevealed) {
-                if (plainNotes === '') { notes = ''; notesEncryptedFlag = false; }
-                else {
-                    if (!(await requireVault())) return;
-                    try { notes = await CryptoVault.encryptString(plainNotes); notesEncryptedFlag = true; }
-                    catch (err) { toastError('Could not encrypt notes: ' + err.message); return; }
-                }
+                // Encrypt on save, even for empty notes. The user has
+                // explicitly opted in, and encryptString('') produces a
+                // valid AES-GCM blob (IV + tag) that decrypts back to ""
+                // later — so the flag stays consistent, decryption won't
+                // fail, and future edits keep the note encrypted.
+                if (!(await requireVault())) return;
+                try { notes = await CryptoVault.encryptString(plainNotes); notesEncryptedFlag = true; }
+                catch (err) { toastError('Could not encrypt notes: ' + err.message); return; }
             } else {
                 notes = plainNotes;
             }
@@ -9534,6 +9536,39 @@ async function callGoogleAPI(url, options = {}, retry = true) {
             toastInfo(`Added "${query}" to the search list.`);
         }
 
+        function jumpToPinnedSearch(index) {
+            const q = pinnedSearches[index];
+            if (!q) return;
+
+            // If the pin is an exact-ID query (either "3f" or "3f · Buy shoes"
+            // from searchForItemId), jump straight to that item.
+            const exactMatch = getExactItemIdSearchMatch(q);
+            if (exactMatch) {
+                scrollToItemCard(exactMatch.id);
+                return;
+            }
+
+            // Otherwise match by the query text against all items. Same
+            // logic the main search uses, so the jump target is consistent
+            // with what the search would show.
+            const query = parseSearchQuery(q);
+            const allItems = appData.items || [];
+            const matches = allItems.filter(item => itemMatchesSearch(item, query));
+
+            if (matches.length === 0) {
+                toastInfo(`No items match "${q}".`);
+                return;
+            }
+            if (matches.length === 1) {
+                scrollToItemCard(matches[0].id);
+                return;
+            }
+            // Multiple matches: per design, skip for now — jumping could
+            // be ambiguous. A small toast tells the user the chip is
+            // interactive and why nothing happened.
+            toastInfo(`${matches.length} items match "${q}". Refine the search to jump to a specific one.`);
+        }
+
         function removePinnedSearch(idx) {
             if (idx < 0 || idx >= pinnedSearches.length) return;
             const removed = pinnedSearches.splice(idx, 1)[0];
@@ -9630,10 +9665,10 @@ async function callGoogleAPI(url, options = {}, retry = true) {
                     ? `${q} · ${matchItem.name || '(untitled)'}`
                     : q;
                 return `
-                <span title="${escapeHtml(displayText)}" class="inline-flex items-center gap-1 text-xs px-2.5 py-1 rounded-full bg-indigo-100 dark:bg-indigo-900/40 text-indigo-700 dark:text-indigo-200 border border-indigo-200 dark:border-indigo-700 font-medium">
+                <span role="button" tabindex="0" onclick="jumpToPinnedSearch(${idx})" onkeydown="if(event.key==='Enter'||event.key===' '){event.preventDefault();jumpToPinnedSearch(${idx});}" title="${escapeHtml(displayText)} (click to jump to the match)" class="inline-flex items-center gap-1 text-xs px-2.5 py-1 rounded-full bg-indigo-100 dark:bg-indigo-900/40 text-indigo-700 dark:text-indigo-200 border border-indigo-200 dark:border-indigo-700 font-medium cursor-pointer hover:bg-indigo-200 dark:hover:bg-indigo-900/60 transition">
                     <i class="fas fa-search text-[9px] opacity-60" aria-hidden="true"></i>
                     <span class="max-w-[220px] truncate">${escapeHtml(displayText)}</span>
-                    <button type="button" onclick="removePinnedSearch(${idx})" class="hover:text-red-500 dark:hover:text-red-400 ml-0.5" title="Remove this search" aria-label="Remove this search">&times;</button>
+                    <button type="button" onclick="event.stopPropagation(); removePinnedSearch(${idx})" class="hover:text-red-500 dark:hover:text-red-400 ml-0.5" title="Remove this search" aria-label="Remove this search">&times;</button>
                 </span>
             `;
             }).join('');
@@ -10550,9 +10585,16 @@ async function callGoogleAPI(url, options = {}, retry = true) {
                         <button type="button" onclick="revealNoteInCard('${item.id}')" class="px-2 py-0.5 rounded-lg bg-indigo-100 dark:bg-indigo-900/40 text-indigo-700 dark:text-indigo-300 text-[11px] font-semibold hover:bg-indigo-200 dark:hover:bg-indigo-900/60">Reveal</button>
                     </span>`;
                 } else if (isNoteEncrypted && decryptedCardNote !== undefined) {
-                    // Decrypted in this session — show text with hide button
+                    // Decrypted in this session — show text with hide button.
+                    // If the decrypted content is empty (e.g. an empty note
+                    // that was saved as encrypted), show an "(empty note)"
+                    // placeholder so the reveal doesn't look broken.
                     const shown = notesExpanded ? decryptedCardNote : (decryptedCardNote.length > 500 ? decryptedCardNote.slice(0,500) + '…' : decryptedCardNote);
-                    notesDisplay = `<span class="notes-text flex-1 min-w-0 note-preview-text">${escapeHtml(shown)}</span>
+                    const isEmpty = (shown || '').trim() === '';
+                    const contentHtml = isEmpty
+                        ? `<span class="text-gray-400 dark:text-gray-500 italic">(empty note)</span>`
+                        : escapeHtml(shown);
+                    notesDisplay = `<span class="notes-text flex-1 min-w-0 note-preview-text">${contentHtml}</span>
                         <span class="inline-flex items-center gap-1 ml-2 flex-shrink-0">
                             ${decryptedCardNote.length > 500 ? `<button type="button" onclick="toggleItemNotes('${item.id}')" class="text-[11px] text-indigo-600 dark:text-indigo-400 hover:underline">${notesExpanded ? 'Less' : 'More'}</button>` : ''}
                             <button type="button" onclick="hideNoteInCard('${item.id}')" class="text-[11px] text-gray-500 dark:text-gray-400 hover:text-red-500">Hide</button>
