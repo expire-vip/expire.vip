@@ -886,11 +886,15 @@
         .search-suggestions.hidden { display:none !important; }
         .search-suggestions-heading { padding:0.45rem 0.7rem; font-size:0.68rem; font-weight:750; color:#6b7280; background:#f9fafb; border-bottom:1px solid #e5e7eb; flex-shrink:0; }
         .dark .search-suggestions-heading { color:#9ca3af; background:#111827; border-color:#374151; }
-        .search-suggestion { display:block; width:100%; padding:0.65rem 0.75rem; text-align:left; border:0; border-bottom:1px solid #f3f4f6; background:transparent; cursor:pointer; }
+        .search-suggestion { display:block; width:100%; padding:0.65rem 0.75rem; text-align:left; border:0; border-bottom:1px solid #f3f4f6; background:transparent; cursor:pointer; touch-action:manipulation; -webkit-tap-highlight-color:transparent; }
         .search-suggestion:last-child { border-bottom:0; }
-        .search-suggestion:hover, .search-suggestion:focus-visible { background:#eef2ff; outline:none; }
+        .search-suggestion:active { background:#eef2ff; outline:none; }
         .dark .search-suggestion { border-color:#374151; }
-        .dark .search-suggestion:hover, .dark .search-suggestion:focus-visible { background:#312e81; }
+        .dark .search-suggestion:active { background:#312e81; }
+        @media (hover: hover) and (pointer: fine) {
+            .search-suggestion:hover, .search-suggestion:focus-visible { background:#eef2ff; outline:none; }
+            .dark .search-suggestion:hover, .dark .search-suggestion:focus-visible { background:#312e81; }
+        }
         .search-suggestion-name { display:block; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; font-size:0.82rem; font-weight:650; }
         .search-suggestion-meta { display:block; margin-top:0.15rem; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; color:#6b7280; font-size:0.7rem; }
         .dark .search-suggestion-meta { color:#9ca3af; }
@@ -1645,6 +1649,7 @@
                     </div>
                     <button type="button" id="searchResultCount" class="search-result-count" aria-live="polite" aria-atomic="true" aria-expanded="false" aria-controls="searchSuggestions" title="Show/hide top matches">All items</button>
                 </div>
+                <div id="searchSubtitle" class="hidden text-[11px] text-gray-500 dark:text-gray-400 mt-1 px-1 truncate"></div>
                 <div id="searchPinsWrapper" class="hidden mb-3">
                     <div id="searchPinsRow" class="flex flex-wrap items-center gap-1.5"></div>
                 </div>
@@ -2392,6 +2397,7 @@
                         <button id="pdfViewerToggleBtn" style="display:none;" onclick="togglePdfViewer()" title="Switch PDF viewer"></button>
                         <button id="saveEditBtn" style="display:none;" class="save-edit-btn" onclick="saveEdit()">Save</button>
                         <button id="previewLinkBtn" style="display:none;" onclick="openLinkAttachmentFromPreview()" title="Link file to another item" aria-label="Link file to another item">🔗</button>
+                        <button id="previewOpenTabBtn" style="display:none;" onclick="openPreviewInNewTab()" title="Open in new browser tab" aria-label="Open in new browser tab">↗</button>
                         <button id="previewRenameBtn" style="display:none;" onclick="startPreviewRename()" title="Rename file" aria-label="Rename file">✏️</button>
                         <button class="close-preview" onclick="closePreview()">✕</button>
                     </div>
@@ -2511,6 +2517,23 @@
                     <button type="button" id="vaultUnlockBtn" onclick="submitVaultUnlock()" class="px-5 py-2 bg-indigo-600 text-white rounded-xl font-medium">Unlock</button>
                 </div>
                 <button type="button" id="vaultUnlockModeBtn" onclick="toggleVaultUnlockMode()" class="text-xs text-indigo-600 dark:text-indigo-400 hover:underline self-center">Use recovery key instead</button>
+            </div>
+        </div>
+    </div>
+
+    <!-- Item info modal -->
+    <div id="itemInfoModal" class="fixed inset-0 bg-black/60 flex items-center justify-center z-[10200] hidden backdrop-blur-sm p-4">
+        <div class="bg-white dark:bg-gray-800 rounded-2xl shadow-xl w-full max-w-md max-h-[88vh] flex flex-col overflow-hidden">
+            <div class="p-5 border-b border-gray-100 dark:border-gray-700 flex items-center justify-between gap-3 flex-shrink-0">
+                <div class="min-w-0">
+                    <h3 id="itemInfoTitle" class="text-base font-semibold text-gray-900 dark:text-gray-100 truncate">Item info</h3>
+                    <p class="text-xs text-gray-500 dark:text-gray-400 mt-0.5">Timings and dates</p>
+                </div>
+                <button type="button" onclick="closeItemInfo()" class="text-gray-400 hover:text-gray-600 dark:hover:text-gray-300 p-1.5 rounded-lg" title="Close">✕</button>
+            </div>
+            <div id="itemInfoBody" class="p-5 space-y-1 text-sm overflow-y-auto"></div>
+            <div class="p-4 flex justify-end border-t border-gray-100 dark:border-gray-700 flex-shrink-0">
+                <button type="button" onclick="closeItemInfo()" class="px-4 py-2 border border-gray-300 dark:border-gray-600 rounded-xl text-gray-700 dark:text-gray-300 font-medium">Close</button>
             </div>
         </div>
     </div>
@@ -3809,6 +3832,9 @@ async function callGoogleAPI(url, options = {}, retry = true) {
             hasLoadedCloudData = true;
             allowInitialCloudWrite = false;
             cloudDataModifiedTime = metadata.modifiedTime || cloudDataModifiedTime || new Date().toISOString();
+            lastWarnedModifiedTime = '';
+            const staleBanner = document.getElementById('staleDataBanner');
+            if (staleBanner) staleBanner.remove();
             updateStatus("✅ Cloud Synced");
             return metadata;
         }
@@ -4944,6 +4970,70 @@ async function callGoogleAPI(url, options = {}, retry = true) {
         }
 
         // ---------- PREVIEW ----------
+        function openItemInfo(itemId) {
+            const item = appData.items.find(i => i.id === itemId);
+            if (!item) return;
+            const fmtDate = (d) => {
+                if (!d) return '—';
+                try {
+                    const dt = (d instanceof Date) ? d : new Date(d);
+                    if (Number.isNaN(dt.getTime())) return String(d);
+                    return dt.toLocaleString(undefined, { year: 'numeric', month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' });
+                } catch (_) { return String(d); }
+            };
+            const createdTs = getItemCreationTimestamp(item);
+            const createdStr = createdTs ? fmtDate(new Date(createdTs)) : 'not tracked';
+            const updatedStr = item.updatedAt ? fmtDate(item.updatedAt) : 'not tracked';
+            const doneStr = item.doneAt ? fmtDate(item.doneAt) : '';
+
+            // Expiration with in/ago count
+            let expStr = 'No expiry';
+            if (item.date && !item.noExpiration) {
+                const expDate = getDateOnly(item.date);
+                const now = new Date();
+                const todayDate = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+                const diffDays = Math.round((expDate - todayDate) / (1000 * 60 * 60 * 24));
+                const timePart = item.time ? ` at ${item.time}` : '';
+                if (diffDays < 0) expStr = `${item.date}${timePart} (${Math.abs(diffDays)} day${Math.abs(diffDays) === 1 ? '' : 's'} ago)`;
+                else if (diffDays === 0) expStr = `${item.date}${timePart} (today)`;
+                else expStr = `${item.date}${timePart} (in ${diffDays} day${diffDays === 1 ? '' : 's'})`;
+            }
+
+            const rows = [];
+            rows.push(['Created', createdStr]);
+            rows.push(['Last updated', updatedStr]);
+            rows.push(['Expiration', expStr]);
+            if (item.referenceDate) rows.push(['Reference date', item.referenceDate]);
+            if (item.endDate) rows.push(['Lifetime end', item.endDate]);
+            if (item.done && doneStr) rows.push(['Marked done', doneStr]);
+            if (item.archived) rows.push(['Archived', 'Yes']);
+            if (item.pinned) rows.push(['Pinned', 'Yes']);
+            if (item.skipCalendar) rows.push(['Calendar', 'Skipped (no event)']);
+            if (item.notesEncrypted) rows.push(['Notes', '🔒 Encrypted']);
+            if (item.amounts && item.amounts.length) {
+                rows.push(['Amounts', formatAmountSummary(item.amounts) || `${item.amounts.length} entries`]);
+            }
+
+            const html = '<div class="grid grid-cols-[auto,1fr] gap-x-3 gap-y-1.5 text-[13px]">' +
+                rows.map(([label, val]) =>
+                    `<div class="text-gray-500 dark:text-gray-400">${escapeHtml(label)}</div>` +
+                    `<div class="text-gray-900 dark:text-gray-100 break-words">${escapeHtml(String(val))}</div>`
+                ).join('') +
+                '</div>';
+
+            document.getElementById('itemInfoTitle').textContent = item.name || 'Item info';
+            document.getElementById('itemInfoBody').innerHTML = html;
+            document.getElementById('itemInfoModal').classList.remove('hidden');
+        }
+
+        function closeItemInfo() {
+            document.getElementById('itemInfoModal')?.classList.add('hidden');
+        }
+
+        document.getElementById('itemInfoModal')?.addEventListener('click', (e) => {
+            if (e.target === document.getElementById('itemInfoModal')) closeItemInfo();
+        });
+
         function openPreview(title, fileId, mimeType, itemId = null, attachmentIndex = null, preloadedBlob = null) {
             if (previewData && previewData.pdfUrl && previewData.pdfUrl.startsWith('blob:')) {
                 URL.revokeObjectURL(previewData.pdfUrl);
@@ -5056,6 +5146,11 @@ async function callGoogleAPI(url, options = {}, retry = true) {
                                 pdfViewerToggleBtn.style.display = 'none';
                             }
                         }
+                        // Offer "Open in new tab" for PDFs — useful for
+                        // password-protected PDFs on iOS where the iframe
+                        // viewer shows '?' instead of a password prompt.
+                        const openTabBtn = document.getElementById('previewOpenTabBtn');
+                        if (openTabBtn) openTabBtn.style.display = 'inline-block';
                     } else if (contentType.includes('json') || contentType.includes('text')) {
                         const text = await sourceBlob.text();
                         previewData.rawText = text;
@@ -5637,6 +5732,20 @@ async function callGoogleAPI(url, options = {}, retry = true) {
             if (e.key === 'ArrowRight') navigatePreview(1);
         });
 
+        function openPreviewInNewTab() {
+            const url = previewData.pdfUrl || (previewData.blobUrl && previewData.blobUrl.startsWith('blob:') ? previewData.blobUrl : '');
+            if (!url) { toastError('Nothing to open.'); return; }
+            // Open in a new tab. Works better than window.open for blob
+            // URLs on some iOS Chrome builds.
+            const a = document.createElement('a');
+            a.href = url;
+            a.target = '_blank';
+            a.rel = 'noopener';
+            document.body.appendChild(a);
+            a.click();
+            a.remove();
+        }
+
         function closePreview() {
             document.getElementById('previewModal').classList.remove('show');
             // Clean up any blob URLs
@@ -5666,10 +5775,12 @@ async function callGoogleAPI(url, options = {}, retry = true) {
             saveEditBtn.style.display = 'none';
             const previewLinkBtn = document.getElementById('previewLinkBtn');
             const previewRenameBtn = document.getElementById('previewRenameBtn');
+            const previewOpenTabBtn = document.getElementById('previewOpenTabBtn');
             const previewRenameEditor = document.getElementById('previewRenameEditor');
             const previewNav = document.getElementById('previewNav');
             if (previewLinkBtn) previewLinkBtn.style.display = 'none';
             if (previewRenameBtn) previewRenameBtn.style.display = 'none';
+            if (previewOpenTabBtn) previewOpenTabBtn.style.display = 'none';
             if (previewRenameEditor) previewRenameEditor.style.display = 'none';
             if (previewNav) previewNav.style.display = 'none';
             previewData = {};
@@ -6646,7 +6757,8 @@ async function callGoogleAPI(url, options = {}, retry = true) {
                 amounts: formAmounts.map(a => ({ ...a })),
                 notesEncrypted: formNotesEncrypted,
                 encryptNewUploads: document.getElementById('itemEncryptUploads')?.checked === true,
-                lifetimeIgnoreEnd: document.getElementById('itemLifetimeIgnoreEnd')?.checked === true
+                lifetimeIgnoreEnd: document.getElementById('itemLifetimeIgnoreEnd')?.checked === true,
+                updatedAt: new Date().toISOString()
             };
 
             appData.items.push(newItem);
@@ -8648,6 +8760,7 @@ async function callGoogleAPI(url, options = {}, retry = true) {
                         encryptNewUploads: appData.settings?.duplicateCopiesEncryptSetting === false
                             ? (appData.settings?.defaultEncryptUploads === true)
                             : (item.encryptNewUploads === true),
+                        updatedAt: new Date().toISOString(),
                         referenceDate,
                         endDate: '',
                         lifetimeIgnoreEnd: item.lifetimeIgnoreEnd === true,
@@ -9200,6 +9313,7 @@ async function callGoogleAPI(url, options = {}, retry = true) {
                             showNotes,
                             skipCalendar,
                             encryptNewUploads: document.getElementById('itemEncryptUploads')?.checked === true,
+                            updatedAt: new Date().toISOString(),
                             calendarId: selectedCalendarId || '',
                             calendarName: selectedCalendarName || '',
                             original_event_id: old.original_event_id || null,
@@ -9260,6 +9374,7 @@ async function callGoogleAPI(url, options = {}, retry = true) {
                             showNotes,
                             skipCalendar,
                             encryptNewUploads: document.getElementById('itemEncryptUploads')?.checked === true,
+                            updatedAt: new Date().toISOString(),
                             calendarId: selectedCalendarIdCreate || '',
                             calendarName: selectedCalendarNameCreate || '',
                             original_event_id: null,
@@ -9308,6 +9423,77 @@ async function callGoogleAPI(url, options = {}, retry = true) {
                 showToast(wasEditing ? 'Updated.' : 'Added.');
             }
         }
+
+        // Stale-data detection: a lightweight check of the cloud file's
+        // modifiedTime. Uses the current access token directly (no refresh
+        // prompts) so a background check can never surprise the user with
+        // a login popup.
+        let staleDataCheckInProgress = false;
+        let lastWarnedModifiedTime = '';
+
+        async function checkForStaleData() {
+            if (isTestMode || !driveFileId || !hasLoadedCloudData) return;
+            if (!accessToken || Date.now() >= tokenExpiry) return;
+            if (staleDataCheckInProgress) return;
+            if (document.visibilityState !== 'visible') return;
+            staleDataCheckInProgress = true;
+            try {
+                const url = `https://www.googleapis.com/drive/v3/files/${encodeURIComponent(driveFileId)}?fields=id,modifiedTime`;
+                const response = await fetch(url, { headers: { Authorization: `Bearer ${accessToken}` } });
+                if (!response.ok) return;
+                const meta = await response.json();
+                if (meta && meta.modifiedTime && cloudDataModifiedTime && meta.modifiedTime !== cloudDataModifiedTime) {
+                    if (meta.modifiedTime !== lastWarnedModifiedTime) {
+                        lastWarnedModifiedTime = meta.modifiedTime;
+                        showStaleDataBanner();
+                    }
+                }
+            } catch (_) {
+                // Background check — silent on any error.
+            } finally {
+                staleDataCheckInProgress = false;
+            }
+        }
+
+        function showStaleDataBanner() {
+            if (document.getElementById('staleDataBanner')) return;
+            const banner = document.createElement('div');
+            banner.id = 'staleDataBanner';
+            banner.style.cssText = [
+                'position:fixed', 'left:50%', 'transform:translateX(-50%)',
+                'bottom:calc(90px + env(safe-area-inset-bottom))',
+                'z-index:99999', 'display:flex', 'align-items:center', 'gap:10px',
+                'padding:10px 16px', 'border-radius:14px',
+                'background:#78350f', 'color:#fef3c7',
+                'font-size:13px', 'font-weight:600',
+                'box-shadow:0 10px 30px rgba(0,0,0,.35)',
+                'border:1px solid #92400e',
+                'max-width:calc(100vw - 2rem)'
+            ].join(';');
+            banner.innerHTML = `
+                <span style="flex:1;min-width:0">⚠️ Data changed on another device</span>
+                <button id="staleDataRefreshBtn" style="background:#f59e0b;color:#111827;border:0;border-radius:10px;padding:6px 12px;font-weight:700;cursor:pointer;font-size:13px;flex-shrink:0">Refresh</button>
+                <button id="staleDataDismissBtn" style="background:transparent;color:#fde68a;border:0;font-size:20px;cursor:pointer;padding:0 4px;flex-shrink:0" aria-label="Dismiss">×</button>
+            `;
+            document.body.appendChild(banner);
+            document.getElementById('staleDataRefreshBtn').onclick = () => location.reload();
+            document.getElementById('staleDataDismissBtn').onclick = () => banner.remove();
+        }
+
+        function resetStaleDataCheck() {
+            lastWarnedModifiedTime = '';
+            const banner = document.getElementById('staleDataBanner');
+            if (banner) banner.remove();
+        }
+
+        // Wire up the checks — outside clicks won't interrupt them.
+        document.addEventListener('visibilitychange', () => {
+            if (document.visibilityState === 'visible') checkForStaleData();
+        });
+        window.addEventListener('focus', checkForStaleData);
+        setInterval(() => {
+            if (document.visibilityState === 'visible') checkForStaleData();
+        }, 60000);
 
         function updateStatus(t) { syncStatus.textContent = t; }
 
@@ -9734,6 +9920,19 @@ async function callGoogleAPI(url, options = {}, retry = true) {
                 input.setAttribute('aria-label', exactMatch
                     ? `Search items. Exact item ID lookup is active for ${exactMatch.id}.`
                     : 'Search items');
+                // Subtitle row: shows the item name when an exact-ID search
+                // is active. Useful on mobile where the search input is
+                // narrow and can't show the full "id · name" value.
+                const subtitle = document.getElementById('searchSubtitle');
+                if (subtitle) {
+                    if (exactMatch && exactMatch.name) {
+                        subtitle.textContent = `Showing: ${exactMatch.name}`;
+                        subtitle.classList.remove('hidden');
+                    } else {
+                        subtitle.classList.add('hidden');
+                        subtitle.textContent = '';
+                    }
+                }
             }
         }
 
@@ -10146,6 +10345,21 @@ async function callGoogleAPI(url, options = {}, retry = true) {
 
         function jumpToStatFilter(key) {
             closeQuickJumpPanel();
+            // If the search box has content, auto-pin it and clear the input
+            // so the status view isn't filtered by the current search.
+            // This preserves the user's search (visible as a paused pin)
+            // while showing all items in the target status.
+            const input = document.getElementById('searchInput');
+            const currentQuery = (input?.value || '').trim();
+            if (currentQuery && key !== 'all') {
+                if (!pinnedSearches.some(q => q.toLowerCase() === currentQuery.toLowerCase())) {
+                    pinnedSearches.push(currentQuery);
+                    persistSearchPins();
+                }
+                input.value = '';
+                persistSearchQuery('');
+                hideSearchSuggestions();
+            }
             // Entering a specific status view: suspend pins so the jump
             // targets ALL items in that status, not just pinned ones.
             if (key !== 'all') {
@@ -10186,6 +10400,18 @@ async function callGoogleAPI(url, options = {}, retry = true) {
                 // De-activating the status filter returns to the pin view.
                 if (pinsSuspended) pinsSuspended = false;
             } else {
+                // Auto-pin the current search before applying the status filter.
+                const input = document.getElementById('searchInput');
+                const currentQuery = (input?.value || '').trim();
+                if (currentQuery) {
+                    if (!pinnedSearches.some(q => q.toLowerCase() === currentQuery.toLowerCase())) {
+                        pinnedSearches.push(currentQuery);
+                        persistSearchPins();
+                    }
+                    input.value = '';
+                    persistSearchQuery('');
+                    hideSearchSuggestions();
+                }
                 activeStatFilter = key;
                 suspendPinsForStatView();
             }
@@ -10769,6 +10995,9 @@ async function callGoogleAPI(url, options = {}, retry = true) {
                                     <span title="Stored ID: ${escapeHtml(item.id)}">ID: ${escapeHtml(displayItemId)}</span>
                                     <button type="button" onclick="searchForItemId('${escapeHtml(item.id)}'); event.stopPropagation();" class="inline-flex items-center justify-center w-5 h-5 rounded-full hover:bg-indigo-50 hover:text-indigo-600 dark:hover:bg-indigo-900/30 dark:hover:text-indigo-300 transition" title="Find only this item" aria-label="Find only this item">
                                         <i class="fas fa-search text-[9px]"></i>
+                                    </button>
+                                    <button type="button" onclick="openItemInfo('${escapeHtml(item.id)}'); event.stopPropagation();" class="inline-flex items-center justify-center w-5 h-5 rounded-full hover:bg-indigo-50 hover:text-indigo-600 dark:hover:bg-indigo-900/30 dark:hover:text-indigo-300 transition" title="Item info" aria-label="Item info">
+                                        <i class="fas fa-info-circle text-[9px]"></i>
                                     </button>
                                 </div>
                             </div>
@@ -11721,17 +11950,50 @@ async function callGoogleAPI(url, options = {}, retry = true) {
             if (searchInputEl.value.trim()) showSearchSuggestions();
         });
         const searchSuggestionsEl = document.getElementById('searchSuggestions');
-        if (searchSuggestionsEl) searchSuggestionsEl.addEventListener('click', (event) => {
-            const option = event.target.closest('[data-search-suggestion-id]');
-            if (!option) return;
-            const itemId = option.getAttribute('data-search-suggestion-id');
-            // Route through searchForItemId so the search box gets the
-            // "<id> · <name>" format. Passing focusSearch=false keeps the
-            // input blurred, and the scroll below still brings the item
-            // into view.
-            searchForItemId(itemId, false);
-            requestAnimationFrame(() => scrollToItemCard(itemId));
-        });
+        if (searchSuggestionsEl) {
+            // Pointer-based tap detection: more reliable than `click` on
+            // mobile because iOS treats a first tap on :hover-styled
+            // buttons as "show hover" rather than "activate". With the
+            // CSS moved to @media (hover) and pointerup here, a single
+            // tap activates the row.
+            searchSuggestionsEl.addEventListener('pointerdown', (event) => {
+                if (event.pointerType === 'mouse' && event.button !== 0) return;
+                const option = event.target.closest('[data-search-suggestion-id]');
+                if (!option) return;
+                searchSuggestionsEl._pdOption = option;
+                searchSuggestionsEl._pdX = event.clientX;
+                searchSuggestionsEl._pdY = event.clientY;
+                searchSuggestionsEl._pdTime = Date.now();
+            });
+            searchSuggestionsEl.addEventListener('pointerup', (event) => {
+                const option = searchSuggestionsEl._pdOption;
+                const startX = searchSuggestionsEl._pdX;
+                const startY = searchSuggestionsEl._pdY;
+                const startTime = searchSuggestionsEl._pdTime;
+                searchSuggestionsEl._pdOption = null;
+                if (!option) return;
+                if (Math.abs(event.clientX - startX) > 10) return;
+                if (Math.abs(event.clientY - startY) > 10) return;
+                if (startTime && (Date.now() - startTime) > 600) return;
+                event.preventDefault();
+                searchSuggestionsEl._pdHandledAt = Date.now();
+                const itemId = option.getAttribute('data-search-suggestion-id');
+                searchForItemId(itemId, false);
+                requestAnimationFrame(() => scrollToItemCard(itemId));
+            });
+            searchSuggestionsEl.addEventListener('pointercancel', () => {
+                searchSuggestionsEl._pdOption = null;
+            });
+            searchSuggestionsEl.addEventListener('click', (event) => {
+                if (searchSuggestionsEl._pdHandledAt && (Date.now() - searchSuggestionsEl._pdHandledAt) < 500) return;
+                const option = event.target.closest('[data-search-suggestion-id]');
+                if (!option) return;
+                if (event.detail !== 0) return;
+                const itemId = option.getAttribute('data-search-suggestion-id');
+                searchForItemId(itemId, false);
+                requestAnimationFrame(() => scrollToItemCard(itemId));
+            });
+        }
         // Manual toggle via the "N matches" badge.
         const searchResultCountEl = document.getElementById('searchResultCount');
         if (searchResultCountEl) {
