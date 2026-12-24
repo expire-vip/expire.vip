@@ -571,6 +571,22 @@
             transition: all 0.2s;
             white-space: nowrap;
         }
+        /* On narrow phones the actions row can hold 5-6 buttons plus a
+           long title. Tighten the gap and padding so all of them fit,
+           including the close button on the far right. */
+        @media (max-width: 640px) {
+            #previewModal .preview-header .preview-actions {
+                gap: 0.25rem;
+            }
+            #previewModal .preview-header .preview-actions button {
+                padding: 0.25rem 0.375rem;
+                font-size: 0.85rem;
+            }
+            #previewModal .preview-header .preview-actions .close-preview {
+                padding: 0 0.4rem;
+                font-size: 1.35rem;
+            }
+        }
         #previewModal .preview-header .preview-actions button:hover {
             background: #e5e7eb;
             color: #1f2937;
@@ -5192,12 +5208,15 @@ async function callGoogleAPI(url, options = {}, retry = true) {
         function updatePdfViewerToggleButton() {
             const button = document.getElementById('pdfViewerToggleBtn');
             if (!button || !previewData.isPdf || !window.pdfjsLib) return;
+            // Short labels — the actions row on mobile is tight and the
+            // long "Browser PDF" text was pushing the close button off
+            // screen. The full description lives in title/aria-label.
             if (previewData.pdfViewer === 'browser') {
-                button.textContent = '📄 PDF.js';
+                button.textContent = '📄 App';
                 button.title = 'Switch to the app PDF viewer';
-                button.setAttribute('aria-label', 'Switch to PDF.js viewer');
+                button.setAttribute('aria-label', 'Switch to app PDF viewer');
             } else {
-                button.textContent = '🌐 Browser PDF';
+                button.textContent = '🌐 Web';
                 button.title = 'Switch to the browser PDF viewer';
                 button.setAttribute('aria-label', 'Switch to browser PDF viewer');
             }
