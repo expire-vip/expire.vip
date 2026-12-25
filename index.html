@@ -2623,6 +2623,7 @@
         let chainViewMode = localStorage.getItem('expire_chainViewMode') === 'latest' ? 'latest' : 'all';
         const expandedCompactItems = new Set();
         const expandedChains = new Set();
+        const chainExpansionAnchors = new Map();  // rootId → anchorItemId
         let cachedCalendarList = null;
 
         // Return the display name for a calendarId, using (in order):
@@ -10736,10 +10737,15 @@ async function callGoogleAPI(url, options = {}, retry = true) {
             scrollToItemCard(latest.id);
         }
 
-        function toggleChainExpanded(rootId, event) {
+        function toggleChainExpanded(rootId, anchorItemId, event) {
             if (event) event.stopPropagation();
-            if (expandedChains.has(rootId)) expandedChains.delete(rootId);
-            else expandedChains.add(rootId);
+            if (expandedChains.has(rootId)) {
+                expandedChains.delete(rootId);
+                chainExpansionAnchors.delete(rootId);
+            } else {
+                expandedChains.add(rootId);
+                chainExpansionAnchors.set(rootId, anchorItemId);
+            }
             renderItems();
         }
 
@@ -10798,6 +10804,73 @@ async function callGoogleAPI(url, options = {}, retry = true) {
                 const comparison = compareItemsByDisplayDateAsc(a, b);
                 return itemSortDirection === 'desc' ? -comparison : comparison;
             });
+
+            // Group all members of each expanded chain at the position of
+            // the chain's ANCHOR item — the one the user clicked "Show
+            // chain" on. This keeps the anchor at its original sort position
+            // (so no scrolling is needed to find it) while ensuring all
+            // chain members appear immediately after it in their own sort
+            // order.
+            //
+            // If the anchor is not present in `filtered` (item deleted, or
+            // filtered out by a new search), fall back to the chain's first
+            // member so the group still appears as a unit somewhere
+            // sensible.
+            if (expandedChains.size > 0) {
+                const chainMembersByRoot = new Map();
+                filtered.forEach(item => {
+                    const rootId = getLineageRootId(item, chainMetadata.byId);
+                    if (!expandedChains.has(rootId)) return;
+                    if (!chainMembersByRoot.has(rootId)) chainMembersByRoot.set(rootId, []);
+                    chainMembersByRoot.get(rootId).push(item);
+                });
+
+                const anchors = new Map();
+                expandedChains.forEach(rootId => {
+                    const members = chainMembersByRoot.get(rootId) || [];
+                    if (!members.length) return;
+                    const anchorId = chainExpansionAnchors.get(rootId);
+                    let anchor = anchorId != null
+                        ? members.find(m => String(m.id) === String(anchorId))
+                        : null;
+                    if (!anchor) anchor = members[0];
+                    anchors.set(rootId, anchor);
+                });
+
+                const out = [];
+                const emitted = new Set();
+                filtered.forEach(item => {
+                    const rootId = getLineageRootId(item, chainMetadata.byId);
+                    const isExpandedMember = expandedChains.has(rootId) && chainMembersByRoot.has(rootId);
+                    if (!isExpandedMember) {
+                        out.push(item);
+                        return;
+                    }
+                    const anchor = anchors.get(rootId);
+                    if (!anchor) {
+                        out.push(item);
+                        return;
+                    }
+                    if (String(item.id) === String(anchor.id)) {
+                        // Emit anchor first, then all other members in their
+                        // own sort order (chainMembersByRoot is built by
+                        // iterating `filtered`, so the members inside are
+                        // already in sort order).
+                        out.push(anchor);
+                        emitted.add(anchor.id);
+                        const members = chainMembersByRoot.get(rootId) || [];
+                        members.forEach(m => {
+                            if (!emitted.has(m.id)) {
+                                out.push(m);
+                                emitted.add(m.id);
+                            }
+                        });
+                    }
+                    // else: skip — will be emitted alongside the anchor when
+                    // we encounter it in the loop.
+                });
+                filtered = out;
+            }
 
             const historyCounts = getItemHistoryCounts();
             itemsList.innerHTML = filtered.map(item => {
@@ -11013,7 +11086,7 @@ async function callGoogleAPI(url, options = {}, retry = true) {
                                     const chainMeta = chainMetadata.metadata.get(rootId);
                                     if (!chainMeta || chainMeta.count <= 1) return '';
                                     const active = expandedChains.has(rootId);
-                                    return `<button type="button" onclick="toggleChainExpanded('${escapeHtml(rootId)}', event)" class="inline-flex items-center gap-1 px-2 py-0.5 rounded-lg text-[11px] font-semibold transition ${active ? 'bg-indigo-100 dark:bg-indigo-900/50 text-indigo-700 dark:text-indigo-300' : 'bg-gray-100 dark:bg-gray-700 text-gray-500 dark:text-gray-400 hover:bg-indigo-100 dark:hover:bg-indigo-900/50 hover:text-indigo-700 dark:hover:text-indigo-300'}" title="${active ? 'Hide the other items in this chain' : `Show all ${chainMeta.count} items in this chain (including filtered-out ones)`}">
+                                    return `<button type="button" onclick="toggleChainExpanded('${escapeHtml(rootId)}', '${escapeHtml(item.id)}', event)" class="inline-flex items-center gap-1 px-2 py-0.5 rounded-lg text-[11px] font-semibold transition ${active ? 'bg-indigo-100 dark:bg-indigo-900/50 text-indigo-700 dark:text-indigo-300' : 'bg-gray-100 dark:bg-gray-700 text-gray-500 dark:text-gray-400 hover:bg-indigo-100 dark:hover:bg-indigo-900/50 hover:text-indigo-700 dark:hover:text-indigo-300'}" title="${active ? 'Hide the other items in this chain' : `Show all ${chainMeta.count} items in this chain (including filtered-out ones)`}">
                                         <i class="fas fa-layer-group text-[9px]"></i>
                                         ${active ? 'Hide chain' : `Show chain (${chainMeta.count})`}
                                     </button>`;
