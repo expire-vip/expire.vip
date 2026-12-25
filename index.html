@@ -10799,33 +10799,6 @@ async function callGoogleAPI(url, options = {}, retry = true) {
                 return itemSortDirection === 'desc' ? -comparison : comparison;
             });
 
-            // Group expanded chains together so the whole chain sits in one place
-            // (at the sorted position of its first member).
-            if (expandedChains.size > 0) {
-                const chainBuckets = new Map();
-                filtered.forEach(item => {
-                    const rootId = getLineageRootId(item, chainMetadata.byId);
-                    if (!expandedChains.has(rootId)) return;
-                    if (!chainBuckets.has(rootId)) chainBuckets.set(rootId, []);
-                    chainBuckets.get(rootId).push(item);
-                });
-                const grouped = [];
-                const placedChains = new Set();
-                filtered.forEach(item => {
-                    const rootId = getLineageRootId(item, chainMetadata.byId);
-                    if (expandedChains.has(rootId)) {
-                        if (placedChains.has(rootId)) return;
-                        placedChains.add(rootId);
-                        const members = chainBuckets.get(rootId) || [];
-                        members.sort((a, b) => compareItemsByDisplayDateAsc(a, b));
-                        grouped.push(...members);
-                    } else {
-                        grouped.push(item);
-                    }
-                });
-                filtered = grouped;
-            }
-
             const historyCounts = getItemHistoryCounts();
             itemsList.innerHTML = filtered.map(item => {
                 const rootId = getLineageRootId(item, chainMetadata.byId);
